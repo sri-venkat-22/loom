@@ -106,9 +106,11 @@ class TestFiltering(unittest.TestCase):
             self.catalog, {"app_type": "web-fullstack", "persistence": "yes"}
         )
         names = [c["name"] for c in candidates]
-        self.assertEqual(names, ["fastapi-react"])
+        self.assertIn("fastapi-react", names)
+        self.assertIn("node-express-react", names)
         dropped_names = {d["name"] for d in dropped}
         self.assertIn("static-react", dropped_names)
+        self.assertIn("static-html", dropped_names)
 
     def test_static_todo_keeps_web_options_and_drops_cli_ml(self):
         candidates, dropped = stack_advisor.filter_stacks(
@@ -121,17 +123,60 @@ class TestFiltering(unittest.TestCase):
         self.assertNotIn("ml-pipeline", names)
 
     def test_language_filter_excludes_mismatch(self):
-        candidates, _ = stack_advisor.filter_stacks(
+        candidates, dropped = stack_advisor.filter_stacks(
             self.catalog, {"app_type": "web-static", "languages": "typescript"}
         )
         names = [c["name"] for c in candidates]
-        self.assertEqual(names, ["static-react"])
+        self.assertEqual(names, ["static-react", "node-express-react"])
+        dropped_names = {d["name"] for d in dropped}
+        self.assertIn("fastapi-react", dropped_names)
+        self.assertIn("static-html", dropped_names)
+        self.assertIn("python-cli", dropped_names)
+        self.assertIn("ml-pipeline", dropped_names)
 
     def test_ml_pipeline_requirement(self):
         candidates, _ = stack_advisor.filter_stacks(
             self.catalog, {"app_type": "ml-pipeline", "languages": "python"}
         )
         self.assertEqual([c["name"] for c in candidates], ["ml-pipeline"])
+
+    def test_widen_candidates_adds_compatible_free_alternative(self):
+        reqs = {"app_type": "web-static", "languages": "typescript", "persistence": "no"}
+        only_static = [e for e in self.catalog if e["name"] == "static-react"]
+        dropped = [
+            {"name": e["name"], "reason": "filtered"}
+            for e in self.catalog
+            if e["name"] != "static-react"
+        ]
+        widened, remaining_dropped = stack_advisor.widen_candidates(
+            self.catalog, list(only_static), dropped, reqs, min_count=2
+        )
+        names = [c["name"] for c in widened]
+        self.assertGreaterEqual(len(names), 2)
+        self.assertLessEqual(len(names), stack_advisor.MAX_OPTIONS)
+        self.assertIn("static-react", names)
+        self.assertNotIn("ml-pipeline", names)
+        for name in names:
+            self.assertNotIn(name, [d["name"] for d in remaining_dropped])
+
+    def test_widen_candidates_never_breaks_persistence_or_card_rules(self):
+        paid = dict(
+            self.catalog[0],
+            name="paid-api",
+            app_type="web-fullstack",
+            supports_persistence=True,
+            template=None,
+            card_needed=True,
+        )
+        reqs = {"app_type": "web-fullstack", "persistence": "yes", "languages": "python"}
+        strict, dropped = stack_advisor.filter_stacks(self.catalog + [paid], reqs)
+        widened, _ = stack_advisor.widen_candidates(
+            self.catalog + [paid], strict, dropped, reqs, min_count=2
+        )
+        names = [c["name"] for c in widened]
+        self.assertNotIn("paid-api", names)
+        self.assertNotIn("static-react", names)
+        self.assertNotIn("static-html", names)
 
 
 class TestPRDExtraction(unittest.TestCase):
@@ -206,18 +251,31 @@ class TestStackStateAndOrchestrator(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            only_static = [
+            # Only pass candidates returned by widen_candidates (up to 3 options)
+            reqs = {
+                "app_type": "web-static",
+                "expected_users": "personal",
+                "languages": "typescript",
+                "persistence": "no",
+                "priority": "speed",
+            }
+            strict, dropped = stack_advisor.filter_stacks(stack_advisor.load_catalog(), reqs)
+            widened, _ = stack_advisor.widen_candidates(
+                stack_advisor.load_catalog(), strict, dropped, reqs, min_count=2
+            )
+            mock_opts = [
                 {
-                    "name": "static-react",
-                    "pros": ["Fast global CDN", "Zero backend"],
-                    "cons": ["No server DB"],
-                    "best_fit": "Client-side web apps",
-                    "hosting_limits": "Unlimited bandwidth, 500 builds/mo",
-                    "score": 1,
+                    "name": c["name"],
+                    "pros": list(c["pros"]),
+                    "cons": list(c["cons"]),
+                    "best_fit": "Test fit",
+                    "hosting_limits": c["free_limits"],
+                    "score": i + 1,
                 }
+                for i, c in enumerate(widened)
             ]
             ok = orch.choose_stack(
-                call_model=lambda _msgs: valid_ranking_json("static-react", options=only_static)
+                call_model=lambda _msgs: valid_ranking_json("static-react", options=mock_opts)
             )
             self.assertTrue(ok)
             self.assertTrue((Path(root) / STACK_DOC).is_file())

@@ -1332,6 +1332,7 @@ class Orchestrator:
             load_catalog,
             rank_with_model,
             render_stack_doc,
+            widen_candidates,
         )
 
         try:
@@ -1344,6 +1345,14 @@ class Orchestrator:
                     "No catalog stack matched all requirements; showing all free stacks instead."
                 )
                 candidates, dropped = filter_stacks(catalog, {}, allow_card=False)
+            elif len(candidates) < 2:
+                candidates, dropped = widen_candidates(
+                    catalog, candidates, dropped, requirements, min_count=2
+                )
+                if len(candidates) >= 2:
+                    self.io.tool_output(
+                        "Added compatible free alternative(s) so you can compare 2-3 stacks."
+                    )
             if use_model:
                 ranking = rank_with_model(
                     self.coder,
@@ -1359,7 +1368,10 @@ class Orchestrator:
             note = ""
             if selected == OTHER_STACK:
                 template_name = None
-                if self.io.yes is None:
+                note = (getattr(self.io, "stack_note", "") or "").strip()
+                if note:
+                    self.io.stack_note = ""
+                elif self.io.yes is None:
                     note = self.io.prompt_ask("Describe your custom stack (optional):", default="")
             else:
                 entry = get_stack(selected, catalog=catalog, root=self.root)

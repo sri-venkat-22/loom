@@ -24,6 +24,27 @@ stacks:
     card_needed: false
     last_checked: "2026-12-27"
 
+  - name: static-html
+    template: null
+    app_type: web-static
+    language: javascript
+    supports_persistence: false
+    priority_fit: [speed, learning]
+    best_for:
+      - Tiny static sites, prototypes, or single-page tools with minimal JS
+      - Developers who want zero build step and zero npm dependencies
+    pros:
+      - Zero build step — edit index.html, styles.css, and app.js directly
+      - Fastest possible deploy to Cloudflare Pages with no toolchain overhead
+      - Easy to inspect, debug, and understand for beginners
+    cons:
+      - No built-in Loom template, TypeScript checking, or component model
+      - Harder to maintain once the UI grows beyond a few views
+    hosting_target: Cloudflare Pages (free tier)
+    free_limits: Unlimited bandwidth and requests; 500 builds/month; static assets only
+    card_needed: false
+    last_checked: "2026-12-27"
+
   - name: fastapi-react
     template: fastapi-react
     app_type: web-fullstack
@@ -45,6 +66,26 @@ stacks:
     card_needed: false
     last_checked: "2026-12-27"
 
+  - name: node-express-react
+    template: null
+    app_type: web-fullstack
+    language: typescript
+    supports_persistence: true
+    priority_fit: [speed, learning]
+    best_for:
+      - Fullstack apps for developers who prefer one language (TypeScript) end to end
+      - REST APIs with a React frontend and lightweight database
+    pros:
+      - Single language (TypeScript/JavaScript) across frontend and backend
+      - Huge npm ecosystem and simple deployment to Render free tier
+    cons:
+      - No built-in Loom template yet — Design and Building scaffold it manually
+      - Free backend hosts sleep after idle periods and have ephemeral disks
+    hosting_target: Render (free tier)
+    free_limits: Render free web service sleeps after 15 min idle; 750 free hours/month; ephemeral filesystem
+    card_needed: false
+    last_checked: "2026-12-27"
+
   - name: python-cli
     template: python-cli
     app_type: cli
@@ -62,6 +103,26 @@ stacks:
       - No graphical web interface for non-technical users
       - Distribution requires Python installed on each user's machine
     hosting_target: Local / GitHub Releases / PyPI
+    free_limits: Unlimited local execution; free GitHub Releases distribution
+    card_needed: false
+    last_checked: "2026-12-27"
+
+  - name: node-cli
+    template: null
+    app_type: cli
+    language: typescript
+    supports_persistence: true
+    priority_fit: [speed, learning]
+    best_for:
+      - Command-line tools for Node.js/TypeScript developers
+      - Local utilities distributed via npm or GitHub Releases
+    pros:
+      - Familiar TypeScript tooling if you already live in Node.js
+      - Easy distribution via npx / npm / GitHub Releases
+    cons:
+      - No built-in Loom template yet — scaffolded manually during Building
+      - Requires Node.js installed on each user's machine
+    hosting_target: Local / npm / GitHub Releases
     free_limits: Unlimited local execution; free GitHub Releases distribution
     card_needed: false
     last_checked: "2026-12-27"

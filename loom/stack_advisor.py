@@ -104,8 +104,9 @@ OTHER_WARNING = "Warning: 'other' has no tested Loom template or automated free-
 
 SYSTEM_PROMPT = (
     "You are a pragmatic software architect helping a single developer choose a free-tier"
-    " tech stack. Pick only from the candidate stacks provided. Return ONLY valid JSON"
-    " (no prose outside JSON) matching this shape:\n"
+    " tech stack. Pick only from the candidate stacks provided. When 2 or more candidates"
+    " are provided, include 2-3 of them in 'options' so the developer can meaningfully"
+    " compare trade-offs. Return ONLY valid JSON (no prose outside JSON) matching this shape:\n"
     "{\n"
     '  "recommendation": "<stack name>",\n'
     '  "reason": "<one concise sentence explaining why>",\n'
@@ -315,6 +316,46 @@ def filter_stacks(catalog, requirements, allow_card=False):
             candidates.append(entry)
 
     return candidates, dropped
+
+
+def widen_candidates(catalog, candidates, dropped, requirements, min_count=2, allow_card=False):
+    """When strict filtering yields fewer than min_count options, include compatible
+    free alternatives (never violating card, server-persistence, or public-CLI rules)
+    so the developer can compare 2-3 stacks."""
+    if len(candidates) >= min_count:
+        return candidates, dropped
+
+    app_type = (requirements.get("app_type") or "").strip().lower()
+    persistence = (requirements.get("persistence") or "").strip().lower()
+    users = (requirements.get("expected_users") or "").strip().lower()
+    have = {entry["name"] for entry in candidates}
+
+    # First pass: same app type (or fullstack upgrade for static web) ignoring strict language
+    # Second pass: python-cli for ml-pipeline as a simpler local alternative
+    for entry in catalog:
+        if len(candidates) >= MAX_OPTIONS:
+            break
+        name = entry["name"]
+        if name in have:
+            continue
+        if entry.get("card_needed") and not allow_card:
+            continue
+        if persistence == "yes" and not entry.get("supports_persistence", False):
+            continue
+        if users == "public" and entry.get("app_type") == "cli":
+            continue
+        compatible = (
+            not app_type
+            or entry.get("app_type") == app_type
+            or (app_type == "web-static" and entry.get("app_type") == "web-fullstack")
+            or (app_type == "ml-pipeline" and entry.get("app_type") == "cli")
+        )
+        if compatible:
+            candidates.append(entry)
+            have.add(name)
+
+    remaining_dropped = [item for item in dropped if item["name"] not in have]
+    return candidates, remaining_dropped
 
 
 # --- Model Ranking & Validation ---
@@ -573,7 +614,7 @@ def ask_stack_choice(io, ranking, dropped=None):
         stack=payload,
     )
     normalized = (answer or "").strip().lower()
-    if normalized in ("other", "o"):
+    if normalized.startswith("other") or normalized == "o":
         return OTHER_STACK
     for i, opt in enumerate(options, start=1):
         if normalized in (f"{i} {opt['name']}".lower(), str(i), opt["name"].lower()):
@@ -597,7 +638,7 @@ def render_stack_doc(selected, template_name, ranking, requirements, dropped=Non
     if selected == OTHER_STACK:
         lines.extend([f"> {OTHER_WARNING}", ""])
         if note:
-            lines.extend([f"**Notes:** {note}", ""])
+            lines.extend([f"**Custom stack:** {note}", ""])
     if requirements:
         lines.append("## Requirements")
         lines.append("")

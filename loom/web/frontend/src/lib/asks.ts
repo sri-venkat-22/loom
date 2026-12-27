@@ -73,6 +73,11 @@ export function keepPlanning(ask: AskEvent, feedback: string) {
   answer(ask, text ? `${KEEP_PLANNING}\n${text}` : KEEP_PLANNING);
 }
 
+export function useOtherStack(ask: AskEvent, note: string) {
+  const text = note.trim();
+  answer(ask, text ? `other\n${text}` : "other");
+}
+
 // Answer the question loom is waiting on with a key press. Returns whether it did.
 export function answerWithKey(key: string): boolean {
   const entry = pendingAsk(useSession.getState().entries);
@@ -130,8 +135,17 @@ export function answerSummary(
     return { text: `› ${done[first] ?? first}`, ok: ok ? true : null };
   }
   if (ask.kind === "stack") {
-    if (value === "other") return { text: "› other (custom stack, untested)", ok: null };
-    const clean = value.replace(/^\d+\s+/, "");
+    const [first, ...rest] = value.split("\n");
+    if (first === "other") {
+      const note = rest.join(" ").trim();
+      return {
+        text: note
+          ? `› other: ${note} (custom stack, untested)`
+          : "› other (custom stack, untested)",
+        ok: null,
+      };
+    }
+    const clean = first.replace(/^\d+\s+/, "");
     return { text: `› selected ${clean}`, ok: true };
   }
   const choice = ask.choices.find((c) => c.value === value);

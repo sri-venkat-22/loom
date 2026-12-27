@@ -106,6 +106,10 @@ class WebPrompt:
             # "keep planning" can carry the user's feedback on the lines after it
             value, _, feedback = value.partition("\n")
             self.io.plan_feedback = feedback.strip()
+        if ask["kind"] == "stack" and value:
+            # "other" can carry the user's custom stack note on the lines after it
+            value, _, note = value.partition("\n")
+            self.io.stack_note = note.strip()
         return value
 
 
@@ -210,6 +214,8 @@ class WebIO(InputOutput):
         self.tool_closed = False
         # What the user wrote on the plan card with "keep planning"
         self.plan_feedback = ""
+        # What the user wrote on the stack card with "Other (custom)"
+        self.stack_note = ""
         # The coder whose checkpoints the rewind buttons show, and the turn each
         # checkpoint was taken in
         self.rewind_coder = None
@@ -582,6 +588,8 @@ class WebIO(InputOutput):
         if plan:
             plan = dict(plan, text=sanitize_for_display(plan["text"]))
             self.plan_feedback = ""
+        if stack:
+            self.stack_note = ""
         with self.asking(kind, question, labels, default or labels[0][0]):
             self.pending_ask["checkpoint"] = checkpoint
             self.pending_ask["plan"] = plan

@@ -1,4 +1,6 @@
-import { answer, answerSummary } from "../lib/asks";
+import { useState } from "react";
+
+import { answer, answerSummary, useOtherStack } from "../lib/asks";
 import type { AskEntry } from "../store/session";
 import { ActionButton } from "./Buttons";
 
@@ -7,12 +9,14 @@ export function StackCard({ entry }: { entry: AskEntry }) {
   const { ask } = entry;
   const info = ask.stack;
   const pending = entry.answer === undefined;
+  const [customStack, setCustomStack] = useState("");
 
   if (!info) return null;
 
   const choiceFor = (name: string, index: number) =>
     ask.choices.find((c) => c.value === `${index + 1} ${name}`) ?? ask.choices[index];
   const otherChoice = ask.choices.find((c) => c.value === "other");
+  const gridClass = info.options.length > 1 ? "grid gap-3 md:grid-cols-2" : "grid gap-3";
 
   return (
     <div className="flex flex-col gap-3.5 rounded-[14px] border border-primary/35 bg-primary/5 px-[18px] py-4">
@@ -27,7 +31,7 @@ export function StackCard({ entry }: { entry: AskEntry }) {
 
       <div className="text-[14px] text-soft">{info.reason}</div>
 
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className={gridClass}>
         {info.options.map((option, index) => {
           const choice = choiceFor(option.name, index);
           const given = entry.answer;
@@ -119,16 +123,39 @@ export function StackCard({ entry }: { entry: AskEntry }) {
       )}
 
       {pending && otherChoice && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+        <div className="flex flex-col gap-2 border-t border-border pt-2.5">
           <span className="text-[12px] text-warning">{info.warning}</span>
-          <ActionButton variant="secondary" hint="o" onClick={() => answer(ask, otherChoice.value)}>
-            Other (custom)
-          </ActionButton>
+          <div className="flex gap-2">
+            <input
+              value={customStack}
+              onChange={(event) => setCustomStack(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  useOtherStack(ask, customStack);
+                }
+              }}
+              placeholder="Describe custom stack, e.g. Go + HTMX or Astro (optional)"
+              aria-label="Custom tech stack"
+              className="min-w-0 flex-1 rounded-lg border border-border-strong bg-background px-3 py-1.5 text-[13px] outline-none placeholder:text-dim"
+            />
+            <ActionButton
+              variant="secondary"
+              hint="o"
+              onClick={() => useOtherStack(ask, customStack)}
+            >
+              Other (custom)
+            </ActionButton>
+          </div>
         </div>
       )}
 
       {!pending && (
-        <div className="text-[13px] text-success">
+        <div
+          className={`text-[13px] ${
+            answerSummary(ask, entry.answer, false).ok ? "text-success" : "text-warning"
+          }`}
+        >
           {answerSummary(ask, entry.answer, false).text}
         </div>
       )}
