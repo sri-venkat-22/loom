@@ -176,13 +176,15 @@ def line_style(style):
 
 class WebIO(InputOutput):
     def __init__(self, *args, session=None, **kwargs):
-        # No prompt_toolkit: the terminal isn't where loom reads from
-        kwargs["fancy_input"] = False
-        super().__init__(*args, **kwargs)
+        # Set before super().__init__: InputOutput.__init__ calls tool_output (e.g. under
+        # TERM=dumb), which checks self.pending_ask and emits on self.web
         self.web = session or WebSession()
         self.web_prompt = WebPrompt(self)
         # What the question being asked is, for the browser to show it with buttons
         self.pending_ask = None
+        # No prompt_toolkit: the terminal isn't where loom reads from
+        kwargs["fancy_input"] = False
+        super().__init__(*args, **kwargs)
         # The tool call being shown, whose results and diffs go on its card
         self.tool_id = None
         self.tool_failed = False

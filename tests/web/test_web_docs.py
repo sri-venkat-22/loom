@@ -38,6 +38,11 @@ class TestWebDocs(unittest.TestCase):
         docs = (ROOT / "loom" / "docs" / "web.md").read_text(encoding="utf-8")
         for base, text in ((ROOT, readme), (ROOT / "loom" / "docs", docs)):
             images = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text)
+            images += [
+                src
+                for src in re.findall(r'<img[^>]+src="([^"]+)"', text)
+                if not src.startswith(("http://", "https://"))
+            ]
             self.assertTrue(images)
             for image in images:
                 self.assertTrue((base / image).is_file(), f"no image {image}")
