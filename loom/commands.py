@@ -33,6 +33,7 @@ PROJECT_SUBCOMMANDS = (
     "new",
     "run",
     "status",
+    "stack",
     "approve",
     "edit",
     "reject",
@@ -1737,7 +1738,7 @@ class Commands:
         return list(PROJECT_SUBCOMMANDS) + [phase.key for phase in PHASES]
 
     def cmd_project(self, args):
-        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset"  # noqa
+        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset"  # noqa
         from loom.deploy import DeployError
         from loom.orchestrator import Orchestrator, TransitionError
 
@@ -1772,6 +1773,23 @@ class Commands:
         try:
             if sub == "status":
                 orchestrator.show_status()
+            elif sub == "stack":
+                parts = rest.split(maxsplit=2)
+                action = parts[0].lower() if parts else "show"
+                if action in ("show", "view"):
+                    orchestrator.show_stack()
+                elif action in ("choose", "recommend"):
+                    orchestrator.choose_stack()
+                elif action == "set":
+                    if len(parts) < 2:
+                        self.io.tool_error("Name a stack: /project stack set NAME [NOTE]")
+                        return
+                    note = parts[2].strip() if len(parts) > 2 else ""
+                    orchestrator.set_stack(parts[1], note=note)
+                else:
+                    self.io.tool_error(
+                        f"Unknown stack action {action!r}. Use: /project stack [choose|set NAME]"
+                    )
             elif sub == "run":
                 orchestrator.run()
             elif sub == "approve":

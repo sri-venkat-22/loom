@@ -1,0 +1,28 @@
+name: static-react
+description: A static React (Vite + TypeScript) web app with Vitest, ready for Cloudflare Pages
+tdd: false
+test_command: "npm test -- --run"
+decisions:
+  - "The app is a static React + Vite + TypeScript single-page app with no backend server"
+  - "Browser state uses React state or localStorage (or calls an existing public API); never commit secrets"
+  - "Tests use Vitest with Testing Library; npm run build produces dist/ for static hosting (Cloudflare Pages)"
+briefs:
+  design: |
+    The project starts from the static-react template's skeleton, which loom copies in when Building starts:
+    - index.html, package.json, tsconfig.json, vite.config.ts
+    - src/main.tsx, src/App.tsx, src/App.test.tsx
+    Design within that layout. There is no backend server: keep data in memory, localStorage, or a public HTTP API. Plan clean React components, TypeScript interfaces, and accessible styles. Output builds to dist/ for static hosting (Cloudflare Pages).
+  building: |
+    The static-react skeleton is in place (React + Vite + TypeScript + Vitest). Run npm install once if node_modules is missing.
+    Keep components small and typed in src/, persist local user data with localStorage if needed, and never hardcode secrets.
+    Run npm test -- --run and npm run build to verify your changes.
+  testing: |
+    Run npm test -- --run and test every main component's rendering, user interactions, edge cases, and empty/error states with Testing Library. Also verify npm run build succeeds cleanly.
+  launch: |
+    Deploy the built dist/ folder as a static site (Cloudflare Pages is the default target for static stacks). Add a concise README with local dev, test, build, and deploy commands. Do not commit .env files or secrets.
+checks:
+  building: ["npm run build"]
+  testing: ["npm test -- --run"]
+  launch: ["npm run build"]
+writable:
+  launch: ["wrangler.toml", "public/_redirects"]

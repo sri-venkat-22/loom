@@ -1,0 +1,88 @@
+# Tech stack catalog for /project's tech stack recommendation step (loom/stack_advisor.py).
+# Every entry carries the required comparison fields and a last_checked date so free-tier
+# limits stay auditable.
+
+stacks:
+  - name: static-react
+    template: static-react
+    app_type: web-static
+    language: typescript
+    supports_persistence: false
+    priority_fit: [speed, learning, scale]
+    best_for:
+      - Landing pages, portfolios, docs sites, and client-side tools
+      - Apps that store state in localStorage or call an existing public API
+    pros:
+      - Zero backend server to maintain or sleep when idle
+      - Fast static builds and global CDN delivery on Cloudflare Pages
+      - Strict TypeScript + Vitest + React Testing Library setup out of the box
+    cons:
+      - No server-side database or secret-holding backend API
+      - Client-side storage (localStorage/IndexedDB) is local to one browser
+    hosting_target: Cloudflare Pages (free tier)
+    free_limits: Unlimited bandwidth and requests; 500 builds/month; static assets only
+    card_needed: false
+    last_checked: "2026-12-27"
+
+  - name: fastapi-react
+    template: fastapi-react
+    app_type: web-fullstack
+    language: python+typescript
+    supports_persistence: true
+    priority_fit: [speed, scale]
+    best_for:
+      - Web apps needing a REST API, server-side logic, or a database
+      - Multi-user tools, dashboards, CRUD apps, and auth-backed services
+    pros:
+      - Clean separation between FastAPI JSON API (api/) and React UI (web/)
+      - Single Dockerfile serves both backend and built frontend
+      - Built-in pytest/TestClient and Vitest test suites
+    cons:
+      - More moving parts (Python + Node toolchains) than a static site
+      - Free backend hosts sleep after idle periods and have ephemeral disks
+    hosting_target: Render (free tier) / Fly.io
+    free_limits: Render free web service sleeps after 15 min idle; 750 free hours/month; ephemeral filesystem (free Postgres expires after 30 days)
+    card_needed: false
+    last_checked: "2026-12-27"
+
+  - name: python-cli
+    template: python-cli
+    app_type: cli
+    language: python
+    supports_persistence: true
+    priority_fit: [speed, learning]
+    best_for:
+      - Command-line tools, developer utilities, automation scripts, and local apps
+      - Single-user workflows reading/writing local files or SQLite
+    pros:
+      - Minimal dependencies (stdlib argparse + pytest)
+      - Clean src/ layout packaged with pyproject.toml as a console script
+      - No hosting, cold starts, or deployment tokens required
+    cons:
+      - No graphical web interface for non-technical users
+      - Distribution requires Python installed on each user's machine
+    hosting_target: Local / GitHub Releases / PyPI
+    free_limits: Unlimited local execution; free GitHub Releases distribution
+    card_needed: false
+    last_checked: "2026-12-27"
+
+  - name: ml-pipeline
+    template: ml-pipeline
+    app_type: ml-pipeline
+    language: python
+    supports_persistence: true
+    priority_fit: [learning, scale]
+    best_for:
+      - Data processing, feature engineering, model training, and evaluation pipelines
+      - Reproducible batch experiments driven by YAML config and fixed seeds
+    pros:
+      - Clear stage modules (data, features, train, evaluate) with reproducible configs
+      - Standard scikit-learn + pandas workflow with synthetic test fixtures
+      - Keeps raw data, trained models, and reports out of git by default
+    cons:
+      - Not designed for serving a real-time web UI out of the box
+      - Large datasets or deep learning require external compute/GPU
+    hosting_target: Local / GitHub Actions / Hugging Face Spaces
+    free_limits: Unlimited local CPU execution; GitHub Actions free tier for small CI runs
+    card_needed: false
+    last_checked: "2026-12-27"

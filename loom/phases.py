@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from loom.coders import phase_prompts
 
 DOCS_DIR = "loom-project"
+STACK_DOC = f"{DOCS_DIR}/2a-tech-stack.md"
 
 READ_TOOLS = ("read_file", "list_dir", "glob", "grep")
 WRITE_TOOLS = ("write_file", "edit_file")

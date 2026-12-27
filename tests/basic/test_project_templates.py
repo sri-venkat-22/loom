@@ -34,7 +34,7 @@ from .test_orchestrator import (
 )
 
 PYTHON = sys.executable
-BUILTINS = {"fastapi-react", "ml-pipeline", "python-cli"}
+BUILTINS = {"fastapi-react", "ml-pipeline", "python-cli", "static-react"}
 
 
 def write_template(folder, text, skeleton=None):

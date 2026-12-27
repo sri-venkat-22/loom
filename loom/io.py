@@ -1181,6 +1181,7 @@ class InputOutput:
         no_choice=None,
         checkpoint=None,
         plan=None,
+        stack=None,
     ):
         """Ask the user to pick one of choices, like ["approve", "edit", "reject"], whose
         first letters must differ. Any prefix of a choice picks it, and Enter picks default

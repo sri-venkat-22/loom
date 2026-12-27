@@ -100,6 +100,7 @@ class WebPrompt:
             tool_id=self.io.tool_id,
             checkpoint=ask.get("checkpoint"),
             plan=ask.get("plan"),
+            stack=ask.get("stack"),
         )
         if ask["kind"] == "plan" and value:
             # "keep planning" can carry the user's feedback on the lines after it
@@ -573,16 +574,18 @@ class WebIO(InputOutput):
         no_choice=None,
         checkpoint=None,
         plan=None,
+        stack=None,
     ):
         # The answer is the choice without the parentheses that mark its key
         labels = [(choice, choice.capitalize()) for choice in choice_keys(choices)]
-        kind = "checkpoint" if checkpoint else "plan" if plan else "choice"
+        kind = "checkpoint" if checkpoint else "plan" if plan else "stack" if stack else "choice"
         if plan:
             plan = dict(plan, text=sanitize_for_display(plan["text"]))
             self.plan_feedback = ""
         with self.asking(kind, question, labels, default or labels[0][0]):
             self.pending_ask["checkpoint"] = checkpoint
             self.pending_ask["plan"] = plan
+            self.pending_ask["stack"] = stack
             if checkpoint and self.project_watcher:
                 # The phase is waiting for review now
                 self.project_watcher.refresh()
@@ -594,6 +597,7 @@ class WebIO(InputOutput):
                 no_choice=no_choice,
                 checkpoint=checkpoint,
                 plan=plan,
+                stack=stack,
             )
 
     def plan_feedback_ask(self):
