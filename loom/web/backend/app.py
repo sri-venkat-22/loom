@@ -19,6 +19,15 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
+# On every response: no other site may frame the UI (and clickjack its approve and bypass
+# buttons), and browsers mustn't guess content types
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
 NOT_BUILT = """<!doctype html>
 <meta charset="utf-8">
 <title>loom</title>
@@ -53,6 +62,13 @@ def create_app(session, static_dir=STATIC_DIR, allowed_hosts=LOCAL_HOSTS, io=Non
     # Refuse other Host names, so a rebound DNS name can't reach the server
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
     app.include_router(make_router(io))
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
 
     @app.get("/api/health")
     def health():

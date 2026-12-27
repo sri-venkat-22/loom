@@ -26,10 +26,10 @@ RUN mkdir -p /home/appuser/.loom /home/appuser/.cache /home/appuser/pw-browsers 
 # So git doesn't complain about unusual permissions
 RUN git config --system --add safe.directory /app
 
-# This puts the container's ~/.loom into the host's project directory (usually host's cwd).
-# That way caches, version checks, etc get stored in the host filesystem not
-# simply discarded every time the container exits.
-ENV HOME=/app
+# HOME stays outside /app, where the project is mounted: loom trusts the config, .env and
+# approvals in ~ as the user's own, so a home inside the project would let a cloned repo
+# supply them. Mount a volume on /home/appuser to keep ~/.loom between runs.
+ENV HOME=/home/appuser
 
 #########################
 FROM base AS loom-full
@@ -40,7 +40,7 @@ COPY . /tmp/loom
 
 # Install dependencies as root
 RUN /venv/bin/python -m pip install --upgrade --no-cache-dir pip && \
-    /venv/bin/python -m pip install --no-cache-dir /tmp/loom[help,browser,playwright] boto3 \
+    /venv/bin/python -m pip install --no-cache-dir /tmp/loom[help,web,playwright] boto3 \
        --extra-index-url https://download.pytorch.org/whl/cpu && \
     rm -rf /tmp/loom
 
