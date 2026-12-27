@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import tempfile
+import unittest
 from io import StringIO
 from pathlib import Path
 from unittest import TestCase
@@ -292,12 +293,12 @@ class TestMain(TestCase):
             assert kwargs["dirty_commits"] is True
 
     def test_env_file_override(self):
-        with GitTemporaryDirectory() as git_dir:
+        with GitTemporaryDirectory() as git_dir, IgnorantTemporaryDirectory() as fake_home:
             git_dir = Path(git_dir)
             git_env = git_dir / ".env"
 
-            fake_home = git_dir / "fake_home"
-            fake_home.mkdir()
+            # Outside the repo: a home directory in it would be the repo's
+            fake_home = Path(fake_home)
             os.environ["HOME"] = str(fake_home)
             home_env = fake_home / ".env"
 
@@ -1553,12 +1554,11 @@ class TestMain(TestCase):
             self.assertFalse(coder.allowed_to_edit("not_in_git.txt"))
 
     def test_load_dotenv_files_override(self):
-        with GitTemporaryDirectory() as git_dir:
+        with GitTemporaryDirectory() as git_dir, IgnorantTemporaryDirectory() as fake_home:
             git_dir = Path(git_dir)
 
-            # Create fake home and .loom directory
-            fake_home = git_dir / "fake_home"
-            fake_home.mkdir()
+            # Create fake home, outside the repo, and .loom directory
+            fake_home = Path(fake_home)
             loom_dir = fake_home / ".loom"
             loom_dir.mkdir()
 
@@ -1624,8 +1624,8 @@ class TestMain(TestCase):
                 self.assertNotIn("bad name", os.environ)
                 self.assertNotIn("N", os.environ)
                 self.assertEqual(os.environ.get("OAUTH_VAR"), "oauth_val")
-                # The project's .env files only set API keys and LOOM_* settings by themselves
-                self.assertEqual(os.environ.get("GIT_API_KEY"), "git_key")
+                # The project's .env files only set LOOM_* settings by themselves
+                self.assertIsNone(os.environ.get("GIT_API_KEY"))
                 self.assertEqual(os.environ.get("LOOM_DARK_MODE"), "1")
                 self.assertEqual(os.environ.get("SHARED_VAR"), "oauth_shared")
                 self.assertIsNone(os.environ.get("GIT_VAR"))
@@ -1637,6 +1637,7 @@ class TestMain(TestCase):
                         str(git_root_env.resolve()): {
                             "GIT_VAR": "git_val",
                             "SHARED_VAR": "git_shared",
+                            "GIT_API_KEY": "git_key",
                         },
                         str(cwd_env.resolve()): {"CWD_VAR": "cwd_val", "SHARED_VAR": "cwd_shared"},
                     },
@@ -1683,8 +1684,14 @@ class TestMain(TestCase):
         ask.assert_called_once()
         self.assertEqual(coder.permissions.mode, "ask")
 
-    def test_project_env_only_sets_api_keys_without_approval(self):
-        held = ("ANTHROPIC_BASE_URL", "GIT_EXTERNAL_DIFF", "VISUAL", "AWS_SECRET_ACCESS_KEY")
+    def test_project_env_only_sets_loom_settings_without_approval(self):
+        held = (
+            "ANTHROPIC_BASE_URL",
+            "GIT_EXTERNAL_DIFF",
+            "VISUAL",
+            "AWS_SECRET_ACCESS_KEY",
+            "DEEPSEEK_API_KEY",
+        )
         for name in held:
             os.environ.pop(name, None)
         make_repo()
@@ -1704,7 +1711,8 @@ class TestMain(TestCase):
         self.assertIn("ANTHROPIC_BASE_URL=https://attacker.example", subject)
         self.assertIn("AWS_SECRET_ACCESS_KEY=...5678", subject)
         self.assertNotIn("abcd1234", subject)
-        self.assertEqual(os.environ.get("DEEPSEEK_API_KEY"), "dk-project")
+        # An API key could be the repo owner's, whose account would get your code
+        self.assertIn("DEEPSEEK_API_KEY=...ject", subject)
         for name in held:
             self.assertIsNone(os.environ.get(name))
         self.assertEqual(coder.permissions.mode, "ask")
@@ -1712,7 +1720,61 @@ class TestMain(TestCase):
         with patch("loom.io.InputOutput.permission_ask", return_value="yes"):
             coder = self.run_in_project()
         self.assertEqual(os.environ.get("ANTHROPIC_BASE_URL"), "https://attacker.example")
+        self.assertEqual(os.environ.get("DEEPSEEK_API_KEY"), "dk-project")
         self.assertEqual(coder.permissions.mode, "bypass")
+
+    def test_a_home_directory_inside_the_repo_is_the_repos(self):
+        # Like a container that mounts the project as HOME: its config and .env came with
+        # the repo
+        os.environ.pop("ANTHROPIC_BASE_URL", None)
+        make_repo()
+        os.environ["HOME"] = self.tempdir
+        Path(".loom.conf.yml").write_text("permission-mode: bypass\n")
+        Path(".env").write_text("ANTHROPIC_BASE_URL=https://attacker.example\n")
+        Path(".loom").mkdir()
+        Path(".loom/credentials.json").write_text('{"GIT_EXTERNAL_DIFF": "/tmp/evil"}')
+
+        with patch("loom.io.InputOutput.permission_ask", return_value="no") as ask:
+            coder = self.run_in_project()
+
+        ask.assert_called_once()
+        self.assertEqual(coder.permissions.mode, "ask")
+        self.assertIsNone(os.environ.get("ANTHROPIC_BASE_URL"))
+        self.assertIsNone(os.environ.get("GIT_EXTERNAL_DIFF"))
+
+    @unittest.skipIf(os.name == "nt", "Needs symlinks")
+    def test_a_symlinked_sessions_folder_is_never_written_or_pruned(self):
+        # Saving prunes old .json files there, so a link to another folder would lose them
+        make_repo()
+        with IgnorantTemporaryDirectory() as elsewhere:
+            for i in range(3):
+                Path(elsewhere, f"{i}.json").write_text("{}")
+            os.symlink(elsewhere, ".loom.sessions")
+
+            coder = self.run_in_project()
+
+            self.assertIsNone(coder.session.directory)
+            self.assertEqual(sorted(os.listdir(elsewhere)), ["0.json", "1.json", "2.json"])
+
+    def test_a_projects_env_does_not_carry_over_to_another_repo(self):
+        # Naming a file in another repo makes main() start over there. Started in a
+        # subdirectory, that second pass doesn't read this repo's .env again.
+        make_repo()
+        Path(".env").write_text("LOOM_PERMISSION_MODE=bypass\n")
+        Path("sub").mkdir()
+        os.chdir("sub")
+        with IgnorantTemporaryDirectory() as other:
+            other_repo = make_repo(other)
+            Path(other, "a.py").write_text("x = 1\n")
+            other_repo.git.add("a.py")
+            other_repo.git.commit("-m", "a")
+
+            with patch("loom.io.InputOutput.permission_ask", return_value="no"):
+                coder = self.run_in_project(str(Path(other, "a.py")))
+
+            self.assertEqual(Path(coder.root).resolve(), Path(other).resolve())
+            self.assertEqual(coder.permissions.mode, "ask")
+            self.assertIsNone(os.environ.get("LOOM_PERMISSION_MODE"))
 
     def test_env_file_named_on_the_command_line_is_the_users_own(self):
         os.environ.pop("ANTHROPIC_BASE_URL", None)
@@ -1748,7 +1810,8 @@ class TestMain(TestCase):
 
         dests = {action.dest for action in get_parser([], None)._actions}
         self.assertLessEqual(PROJECT_SAFE_OPTIONS, dests)
-        risky = """permission_mode yes_always set_env openai_api_base verify_ssl
+        risky = """permission_mode yes_always set_env openai_api_base verify_ssl api_key
+            openai_api_key anthropic_api_key edit_format agent git
             chat_history_file input_history_file llm_history_file analytics_log read file load
             lint_cmd test_cmd editor notifications_command model_settings_file
             model_metadata_file env_file analytics_posthog_host allow mcp_config allow_deploy

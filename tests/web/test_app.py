@@ -78,6 +78,17 @@ class TestServer(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
 
+    def test_pages_cannot_be_framed_by_other_sites(self):
+        # Framed by a website, the UI's buttons (approve, bypass) could be clickjacked
+        static_dir = tempfile.mkdtemp()
+        Path(static_dir, "index.html").write_text("<!doctype html><title>loom</title>")
+        client, _ = make_client(static_dir=static_dir)
+        for path in ("/", "/api/health"):
+            headers = client.get(path).headers
+            self.assertEqual(headers["x-frame-options"], "DENY", path)
+            self.assertIn("frame-ancestors 'none'", headers["content-security-policy"], path)
+            self.assertEqual(headers["x-content-type-options"], "nosniff", path)
+
     def test_other_host_names_are_refused(self):
         client, _ = make_client()
         response = client.get("/api/health", headers=dict(host="attacker.example"))

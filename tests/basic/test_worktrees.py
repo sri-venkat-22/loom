@@ -1,3 +1,6 @@
+import os
+import shutil
+import stat
 import unittest
 from pathlib import Path
 
@@ -108,6 +111,34 @@ class TestWorktrees(unittest.TestCase):
             )
             self.assertEqual([b.name for b in repo.branches if b.name.startswith("loom/")], [])
             self.assertEqual(worktrees.cleanup_all(repo, root), 0)
+
+    @unittest.skipIf(os.name == "nt", "Needs symlinks")
+    def test_a_symlinked_worktrees_folder_is_never_used_or_deleted_through(self):
+        # A repo can commit .loom/worktrees, or one of its entries, as a symlink
+        with GitTemporaryDirectory() as root:
+            repo = make_repo()
+            victim = Path(root).parent / (Path(root).name + "-victim")
+            self.addCleanup(shutil.rmtree, victim, ignore_errors=True)
+            (victim / "keep").mkdir(parents=True)
+            (victim / "keep" / "data.txt").write_text("precious\n")
+            (victim / "keep").chmod(0o755)
+            (Path(root) / ".loom").mkdir()
+            os.symlink(victim, Path(root) / WORKTREES_DIR)
+
+            self.assertEqual(worktrees.cleanup_all(repo, root), 0)
+            worktrees.remove(repo, root, "keep")
+            with self.assertRaises(WorktreeError):
+                worktrees.create(repo, root, "core", repo.head.commit.hexsha)
+            self.assertEqual((victim / "keep" / "data.txt").read_text(), "precious\n")
+
+            # Or an entry in a real folder that leads elsewhere
+            os.unlink(Path(root) / WORKTREES_DIR)
+            (Path(root) / WORKTREES_DIR).mkdir()
+            os.symlink(victim / "keep", Path(root) / WORKTREES_DIR / "keep")
+            self.assertEqual(worktrees.cleanup_all(repo, root), 0)
+            worktrees.remove(repo, root, "keep")
+            self.assertEqual((victim / "keep" / "data.txt").read_text(), "precious\n")
+            self.assertEqual(stat.S_IMODE((victim / "keep").stat().st_mode), 0o755)
 
 
 if __name__ == "__main__":

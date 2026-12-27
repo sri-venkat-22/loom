@@ -569,6 +569,37 @@ class TestTools(unittest.TestCase):
             with self.assertRaises(tools.ToolError):
                 tools.prepare(coder, "read_file", dict(path="nope.txt")).run()
 
+    def test_edit_file_refuses_a_file_it_cannot_decode(self):
+        # Decoding with replacement and writing the whole file back would turn every byte
+        # that isn't valid UTF-8, outside the edit too, into U+FFFD
+        with GitTemporaryDirectory():
+            make_repo()
+            data = "café = 1\nx = 1\n".encode("latin-1")
+            Path("legacy.py").write_bytes(data)
+            coder = make_coder()
+
+            with self.assertRaises(tools.ToolError) as ctx:
+                self.run_tool(
+                    coder, "edit_file", path="legacy.py", old_string="x = 1", new_string="x = 2"
+                )
+            self.assertIn("utf-8", str(ctx.exception))
+            self.assertEqual(Path("legacy.py").read_bytes(), data)
+            # Reading it still works, with replacement characters
+            self.assertIn("x = 1", self.run_tool(coder, "read_file", path="legacy.py"))
+
+    def test_search_skips_secret_files(self):
+        with GitTemporaryDirectory():
+            make_repo()
+            Path(".env").write_text("OPENAI_API_KEY=sk-not-for-the-model\n")
+            Path("server.pem").write_text("-----BEGIN PRIVATE KEY----- sk-not-for-the-model\n")
+            Path("notes.txt").write_text("sk-not-for-the-model is a placeholder\n")
+            coder = make_coder()
+
+            out = self.run_tool(coder, "grep", pattern="sk-not-for-the-model")
+            self.assertIn("notes.txt:1:", out)
+            self.assertNotIn(".env", out)
+            self.assertNotIn("server.pem", out)
+
     def test_search_skips_gitignored_files(self):
         with GitTemporaryDirectory():
             make_repo()
@@ -891,6 +922,16 @@ class TestPermissions(unittest.TestCase):
         self.assertIsNone(split("pytest >&1.txt"))
         self.assertIsNone(split("pytest >/dev/null.txt"))
 
+    def test_split_command_ends_a_comment_at_the_end_of_its_line(self):
+        # A quote in a comment is comment text to the shell, so it can't hide the next lines
+        command = "git status # it's fine\ntouch PWNED\n# '"
+        self.assertEqual(split_command(command, windows=False), ["git status", "touch PWNED"])
+        perms = Permissions(InputOutput(yes=None), mode="ask", allow=["bash(git *)"])
+        self.assertEqual(perms.decide(action("bash", command)), "ask")
+        # A # inside a word isn't a comment
+        self.assertEqual(split_command("echo a#b; ls", windows=False), ["echo a#b", "ls"])
+        self.assertEqual(split_command("ls # list them", windows=False), ["ls"])
+
     def test_split_command_on_windows(self):
         # cmd.exe has no quotes to hide a separator in, so quoting fails closed there
         self.assertEqual(
@@ -1085,6 +1126,30 @@ class TestPermissions(unittest.TestCase):
         io = InputOutput(yes=True)
         perms = Permissions(io, mode="accept-edits")
         self.assertEqual(perms.request(action("edit", ".git/hooks/pre-commit"))[0], "user-deny")
+
+    def test_reading_secret_files_in_the_project_asks(self):
+        for mode in ("ask", "accept-edits", "plan"):
+            perms = Permissions(InputOutput(yes=None), mode=mode)
+            self.assertEqual(perms.decide(action("read", "src/app.py")), "allow")
+            for path in [
+                ".env",
+                "config/.env.production",
+                ".ENV",
+                "deploy/server.pem",
+                "keys/id_ed25519",
+                ".netrc",
+                ".npmrc",
+                ".pypirc",
+                ".git-credentials",
+            ]:
+                self.assertEqual(perms.decide(action("read", path)), "ask", (mode, path))
+        # An allow rule or a hook opts in, and bypass mode never asks
+        perms = Permissions(InputOutput(yes=None), mode="ask", allow=["read(.env)"])
+        self.assertEqual(perms.decide(action("read", ".env")), "allow")
+        perms = Permissions(InputOutput(yes=None), mode="ask")
+        self.assertEqual(perms.decide(action("read", ".env"), hook_allowed=True), "allow")
+        perms = Permissions(InputOutput(yes=None), mode="bypass")
+        self.assertEqual(perms.decide(action("read", ".env")), "allow")
 
     def test_protected_files_in_other_cases_and_spellings(self):
         # On APFS and NTFS these are the real .git, .loom and .env files

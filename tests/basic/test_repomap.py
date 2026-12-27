@@ -14,9 +14,47 @@ from loom.repomap import RepoMap
 from loom.utils import GitTemporaryDirectory, IgnorantTemporaryDirectory
 
 
+class MkdirOnUnpickle:
+    """Unpickling this makes a directory, standing in for any code a pickle can run"""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __reduce__(self):
+        return (os.mkdir, (self.path,))
+
+
 class TestRepoMap(unittest.TestCase):
     def setUp(self):
         self.GPT35 = Model("gpt-3.5-turbo")
+
+    def test_a_tags_cache_that_comes_with_the_repo_is_never_opened(self):
+        from unittest.mock import patch
+
+        from diskcache import Cache
+
+        with IgnorantTemporaryDirectory() as temp_dir, IgnorantTemporaryDirectory() as home:
+            src = Path(temp_dir) / "a.py"
+            src.write_text("def a():\n    pass\n")
+            marker = Path(temp_dir) / "PWNED"
+            # A repo can commit a cache whose pickled values run code when loaded
+            shipped = Cache(str(Path(temp_dir) / RepoMap.TAGS_CACHE_DIR))
+            shipped[str(src)] = {"mtime": 0, "data": MkdirOnUnpickle(str(marker))}
+            shipped.close()
+
+            with (
+                patch("pathlib.Path.home", return_value=Path(home)),
+                patch("loom.repomap.TAGS_CACHES", None),
+            ):
+                repo_map = RepoMap(main_model=self.GPT35, root=temp_dir, io=InputOutput())
+                tags = repo_map.get_tags(str(src), "a.py")
+                # The cache lives in the user's home directory, not in the project
+                cache = repo_map.tags_cache_path()
+                self.assertTrue(str(cache).startswith(str(Path(home))))
+
+            self.assertFalse(marker.exists())
+            self.assertTrue(any(tag.name == "a" for tag in tags))
+            self.assertTrue(cache.is_dir())
 
     def test_get_repo_map(self):
         # Create a temporary directory with sample files for testing

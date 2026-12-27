@@ -107,3 +107,19 @@ class TestFlake8Isolation(unittest.TestCase):
             self.assertIn("F821", res.text)
 
         self.assertEqual(get_pip_install(["x"])[1], safe_path_flag())
+
+    def test_a_file_named_like_an_option_is_linted_as_a_file(self):
+        from pathlib import Path
+
+        from loom.utils import IgnorantTemporaryDirectory
+
+        with IgnorantTemporaryDirectory() as root:
+            # Without --, flake8 reads this name as --output-file and overwrites out.py
+            name = "--output-file=out.py"
+            (Path(root) / name).write_text("print(undefined_name)\n")
+            (Path(root) / "out.py").write_text("keep = 1\n")
+
+            res = Linter(root=root).flake8_lint(name)
+
+            self.assertEqual((Path(root) / "out.py").read_text(), "keep = 1\n")
+            self.assertIn("F821", res.text)

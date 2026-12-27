@@ -3,6 +3,7 @@ import base64
 import hashlib
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -438,6 +439,26 @@ class TestOnboarding(unittest.TestCase):
 
     # --- More complex test for start_openrouter_oauth_flow (simplified) ---
     # This test focuses on the successful path, mocking heavily
+
+
+class TestSaveOauthKey(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX file modes")
+    def test_the_key_file_is_readable_only_by_the_user(self):
+        import stat
+
+        from loom.onboarding import save_oauth_key
+        from loom.utils import IgnorantTemporaryDirectory
+
+        with IgnorantTemporaryDirectory() as home, patch.dict(os.environ, {"HOME": home}):
+            key_file = Path(home, ".loom", "oauth-keys.env")
+            key_file.parent.mkdir()
+            key_file.write_text("OLD=1\n")
+            key_file.chmod(0o644)
+
+            self.assertEqual(Path(save_oauth_key("OPENROUTER_API_KEY", "sk-or-x")), key_file)
+
+            self.assertEqual(stat.S_IMODE(key_file.stat().st_mode), 0o600)
+            self.assertEqual(key_file.read_text(), 'OLD=1\nOPENROUTER_API_KEY="sk-or-x"\n')
 
 
 if __name__ == "__main__":

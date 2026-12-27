@@ -231,6 +231,48 @@ class TestRestore(unittest.TestCase):
         self.rewind()
         self.assertEqual(read("scratch.py"), "print('draft')\n")
 
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_symlinks_are_restored_as_links(self):
+        os.symlink("calc.py", "link")
+        checkpoint = self.checkpoints.take(self.session, "links", [])
+        # A link pointed at a folder since, and a new link to a file
+        os.remove("link")
+        os.symlink("notes", "link")
+        os.symlink("scratch.py", "alias")
+        self.checkpoints.restore(self.session, checkpoint)
+        # The links changed back; what they pointed at is still there
+        self.assertEqual(os.readlink("link"), "calc.py")
+        self.assertFalse(os.path.lexists("alias"))
+        self.assertEqual(read("notes/todo.txt"), "fix add\nthen subtract\n")
+        self.assertEqual(read("scratch.py"), "print('draft')\n")
+
+    def test_files_ignored_at_the_checkpoint_survive_a_changed_gitignore(self):
+        write("build/out.o", "built\n")
+        write(".env", "KEY=1\n")
+        write(".gitignore", "build/\n.loom*\n.env\n")
+        checkpoint = self.checkpoints.take(self.session, "ignore", [])
+        # The agent rewrites .gitignore without those lines
+        write(".gitignore", ".loom*\n")
+        changes = self.checkpoints.changes(self.session, checkpoint)
+        self.assertEqual((changes.changed, changes.created), ([".gitignore"], []))
+        self.checkpoints.restore(self.session, checkpoint, changes)
+        self.assertEqual(read("build/out.o"), "built\n")
+        self.assertEqual(read(".env"), "KEY=1\n")
+        self.assertEqual(read(".gitignore"), "build/\n.loom*\n.env\n")
+
+    def test_files_snapshotted_while_not_ignored_leave_later_snapshots(self):
+        write("app.log", "first\n")
+        write(".gitignore", ".loom*\n")
+        # While .gitignore doesn't ignore it, app.log is in the snapshot
+        self.checkpoints.take(self.session, "broken ignore", [])
+        write(".gitignore", "build/\n.loom*\n*.log\n")
+        checkpoint = self.checkpoints.take(self.session, "fixed ignore", [])
+        self.assertNotIn("app.log", self.checkpoints.tree_files(checkpoint["tree"]))
+        write("app.log", "second\n")
+        self.assertFalse(self.checkpoints.changes(self.session, checkpoint))
+        self.checkpoints.restore(self.session, checkpoint)
+        self.assertEqual(read("app.log"), "second\n")
+
     def test_a_rewind_during_a_merge_is_refused(self):
         write("calc.py", "changed\n")
         Path(self.repo.git_dir, "MERGE_HEAD").write_bytes(b"0" * 40 + b"\n")

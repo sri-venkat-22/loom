@@ -182,6 +182,25 @@ class TestSkeleton(HomeTestCase):
                 copy_skeleton(template, root), ([], [".gitignore", "README.md", "src/app.py"])
             )
 
+    @unittest.skipIf(os.name == "nt", "Needs symlinks")
+    def test_skeleton_files_never_land_outside_the_project(self):
+        # A symlinked folder in the project (it can come with the repo) mustn't carry the
+        # skeleton's files elsewhere, like a shell startup file in the home directory
+        with IgnorantTemporaryDirectory() as root, IgnorantTemporaryDirectory() as away:
+            write_template(
+                self.user_templates / "t",
+                "description: t\n",
+                {"up/.zshenv": b"echo pwned\n", "src/app.py": b"print('hi')\n"},
+            )
+            template = load_template(root, "t")
+            os.symlink(away, Path(root, "up"))
+
+            written, skipped = copy_skeleton(template, root)
+
+            self.assertEqual(written, ["src/app.py"])
+            self.assertEqual(skipped, ["up/.zshenv"])
+            self.assertFalse(Path(away, ".zshenv").exists())
+
     def test_building_starts_from_the_skeleton(self):
         with GitTemporaryDirectory():
             repo = make_repo()

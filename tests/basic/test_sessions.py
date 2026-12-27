@@ -68,6 +68,26 @@ def session_coder(io=None, **kwargs):
 
 
 class TestSessions(unittest.TestCase):
+    def test_a_saved_session_only_keeps_well_formed_state(self):
+        # .loom.sessions/ can come with a repo: a checkpoint id names a folder that pruning
+        # deletes, and the plan a file /plan shows
+        good = {"id": "20261010-120000-ab12", "label": "edit"}
+        data = {
+            "messages": [],
+            "checkpoints": [{"id": "/home/user/victim"}, {"id": "../../x"}, "junk", good],
+            "plan": "/etc/passwd",
+            "todos": "not a list",
+        }
+        session = Session(None, "20261010-120000-ab12", data)
+        self.assertEqual(session.checkpoints, [good])
+        self.assertIsNone(session.plan)
+        self.assertEqual(session.todos, [])
+
+        for plan in ("../outside.md", "C:/x.md", ".loom/plans/../../../x.md"):
+            self.assertIsNone(Session(None, None, dict(messages=[], plan=plan)).plan, plan)
+        plan = ".loom/plans/20261010-plan.md"
+        self.assertEqual(Session(None, None, dict(messages=[], plan=plan)).plan, plan)
+
     def test_each_request_is_saved(self):
         with GitTemporaryDirectory():
             make_repo()

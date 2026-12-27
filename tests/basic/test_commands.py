@@ -1645,6 +1645,26 @@ class TestCommands(TestCase):
             # Check if all files were removed from abs_read_only_fnames
             self.assertEqual(len(coder.abs_read_only_fnames), 0)
 
+    def test_cmd_diff_in_the_terminal_never_runs_an_external_diff(self):
+        with GitTemporaryDirectory() as repo_dir:
+            repo = git.Repo(repo_dir)
+            io = InputOutput(pretty=True, fancy_input=False, yes=True)
+            coder = Coder.create(self.GPT35, None, io)
+            commands = Commands(io, coder)
+            Path(repo_dir, "a.txt").write_text("one\n")
+            repo.git.add("a.txt")
+            repo.git.commit("-m", "one")
+            coder.commit_before_message = [repo.head.commit.hexsha]
+            Path(repo_dir, "a.txt").write_text("two\n")
+            repo.git.commit("-am", "two")
+
+            with mock.patch("loom.commands.run_cmd") as run_cmd:
+                commands.cmd_diff("")
+
+            command = run_cmd.call_args[0][0]
+            self.assertIn("--no-ext-diff", command)
+            self.assertEqual(Path(run_cmd.call_args.kwargs["cwd"]), Path(coder.root))
+
     def test_cmd_diff(self):
         with GitTemporaryDirectory() as repo_dir:
             repo = git.Repo(repo_dir)
