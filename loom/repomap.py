@@ -1,4 +1,5 @@
 import colorsys
+import hashlib
 import math
 import os
 import random
@@ -38,8 +39,13 @@ if USING_TSL_PACK:
 
 UPDATING_REPO_MAP_MESSAGE = "Updating repo map"
 
+# Where the tags caches live; None means ~/.loom/caches (tests point it elsewhere)
+TAGS_CACHES = None
+
 
 class RepoMap:
+    # Where older versions kept the tags cache, in the project. It's never opened: a cloned
+    # repo could ship one whose pickled values run code when loaded, see tags_cache_path
     TAGS_CACHE_DIR = f".loom.tags.cache.v{CACHE_VERSION}"
 
     warned_files = set()
@@ -174,6 +180,13 @@ class RepoMap:
             # Just return the full fname.
             return fname
 
+    def tags_cache_path(self):
+        """The tags cache for this project, in the user's home directory, where a repo can't
+        put one: diskcache unpickles its values and deletes the files its rows name."""
+        key = hashlib.sha256(str(Path(self.root).resolve()).encode()).hexdigest()[:16]
+        caches = Path(TAGS_CACHES) if TAGS_CACHES else Path.home() / ".loom" / "caches"
+        return caches / f"tags.v{CACHE_VERSION}" / key
+
     def tags_cache_error(self, original_error=None):
         """Handle SQLite errors by trying to recreate cache, falling back to dict if needed"""
 
@@ -183,7 +196,7 @@ class RepoMap:
         if isinstance(getattr(self, "TAGS_CACHE", None), dict):
             return
 
-        path = Path(self.root) / self.TAGS_CACHE_DIR
+        path = self.tags_cache_path()
 
         # Try to recreate the cache
         try:
@@ -215,7 +228,7 @@ class RepoMap:
         self.TAGS_CACHE = dict()
 
     def load_tags_cache(self):
-        path = Path(self.root) / self.TAGS_CACHE_DIR
+        path = self.tags_cache_path()
         try:
             self.TAGS_CACHE = Cache(path)
         except SQLITE_ERRORS as e:
