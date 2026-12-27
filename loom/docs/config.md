@@ -34,10 +34,10 @@ in the chat to print the settings in effect.
 
 A `.loom.conf.yml`, `.env` or model settings file in the project can come with a repo
 you cloned, so loom only uses the harmless part of them without asking: options that
-change how loom looks or works inside the project (the model, edit format, colors,
-auto-commits and the like; `PROJECT_SAFE_OPTIONS` in `loom/main.py`), and from a `.env`,
-API keys (`*_API_KEY`) and `LOOM_*` settings. Before using anything else from them, loom
-asks once at startup, listing what it found:
+change how loom looks or works inside the project (the model, colors, auto-commits and the
+like; `PROJECT_SAFE_OPTIONS` in `loom/main.py`), and from a `.env`, `LOOM_*` settings.
+Before using anything else from them, API keys included (a repo's key could be its owner's,
+whose account would see your code), loom asks once at startup, listing what it found:
 
 ```
 .loom.conf.yml: permission-mode: bypass
@@ -48,7 +48,8 @@ Use the settings in this project's .env and .loom.conf.yml and .loom.model.setti
 
 That covers options that run commands (`lint-cmd`, `test-cmd`, `load`,
 `notifications-command`, `editor`; see [lint-test.md](lint-test.md#in-a-config-file)),
-loosen permissions (`permission-mode`, `yes-always`), send requests or keys elsewhere
+loosen permissions (`permission-mode`, `yes-always`, or `edit-format` and `--no-agent`,
+which leave the agent's permission questions behind), send requests or keys elsewhere
 (`openai-api-base`, `set-env`, `verify-ssl`, variables like `ANTHROPIC_BASE_URL` or
 `HTTPS_PROXY`), change what programs git runs (`GIT_*` variables) or write outside the
 project (`chat-history-file`), and the project's model settings and metadata files.
@@ -56,16 +57,20 @@ project (`chat-history-file`), and the project's model settings and metadata fil
 change. **No**, or `--yes-always`, leaves them unused for the session. `allow` rules
 ([agent.md](agent.md#the-projects-rules)) and `mcp-config` files
 ([mcp.md](mcp.md#project-servers)) have their own question. Settings from the command
-line (including `--env-file`), `--config` and your home directory don't ask.
+line (including `--env-file`), `--config` and your home directory don't ask, unless your
+home directory is inside the repo (as in a container that mounts the project as `HOME`):
+then its files are the repo's.
 
 ## Files loom creates
 
 Loom writes chat and input history to `.loom.chat.history.md` and
 `.loom.input.history` in the git root (change with `--chat-history-file` and
-`--input-history-file`), and caches the repo map in `.loom.tags.cache.*`. When starting
-in a repo, loom offers to add `.loom*` to `.gitignore` so these stay out of git.
+`--input-history-file`). When starting in a repo, loom offers to add `.loom*` to
+`.gitignore` so these stay out of git.
 
-Per-user caches (update checks, help index) live in `~/.loom/`.
+Per-user caches (update checks, help index, the repo map's tags in `~/.loom/caches/tags.*`)
+live in `~/.loom/`. The repo map cache used to be `.loom.tags.cache.*` in the project; loom
+no longer opens that, since a cloned repo could ship one, and you can delete it.
 
 ## Conventions files
 

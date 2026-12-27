@@ -27,6 +27,10 @@ api-key:
   - gemini=<key>
 ```
 
+A key in the project's `.env` or `.loom.conf.yml` came with the repo as far as loom can
+tell, so loom asks once before using it ([config.md](config.md#where-loom-looks-for-files)).
+Keys on the command line, in the shell or in your home directory don't ask.
+
 `--api-key provider=<key>` sets `PROVIDER_API_KEY`. Common ones:
 
 | Provider | Environment variable | Example model |
