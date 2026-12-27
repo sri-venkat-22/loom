@@ -405,7 +405,8 @@ class Commands:
         if edit_format == "code":
             edit_format = self.coder.main_model.edit_format
         if edit_format and edit_format != self.coder.edit_format:
-            return self._generic_chat_command(prompt, edit_format)
+            # Sent as a message: a leading ! or / in it isn't the user typing a command
+            return self._generic_chat_command(prompt, edit_format, preproc=False)
         return prompt
 
     # any method called cmd_xxx becomes a command automatically.
@@ -958,7 +959,8 @@ class Commands:
         # A UI that shows output itself (the web UI) gets the plain diff to show
         shows_output = bool(self.io.command_output)
         if self.coder.pretty and not shows_output:
-            run_cmd(f"git diff {commit_before_message}")
+            # --no-ext-diff: never run a GIT_EXTERNAL_DIFF program, as in GitRepo's diffs
+            run_cmd(f"git diff --no-ext-diff {commit_before_message}", cwd=self.coder.root)
             return
 
         diff = self.coder.repo.diff_commits(
@@ -1950,7 +1952,7 @@ class Commands:
             msg = f"{msg} {extra}"
         return self.cmd_code(msg)
 
-    def _generic_chat_command(self, args, edit_format, placeholder=None):
+    def _generic_chat_command(self, args, edit_format, placeholder=None, preproc=True):
         if not args.strip():
             # Switch to the corresponding chat mode if no args provided
             return self.cmd_chat_mode(edit_format)
@@ -1965,7 +1967,10 @@ class Commands:
         )
 
         user_msg = args
-        coder.run(user_msg)
+        if preproc:
+            coder.run(user_msg)
+        else:
+            coder.run(user_msg, preproc=False)
 
         # Use the provided placeholder if any
         raise SwitchCoder(

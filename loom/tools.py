@@ -239,7 +239,10 @@ def truncate(text, limit=MAX_RESULT_CHARS):
     return text[:head] + f"\n\n... [{omitted:,} characters omitted] ...\n\n" + text[-tail:]
 
 
-def read_text_file(coder, abs_path):
+def read_text_file(coder, abs_path, strict=False):
+    """The file's text, with \n line endings. strict refuses a file that isn't valid in
+    the encoding, for edits, which write the whole file back: replacement characters would
+    change bytes outside the edit."""
     if not abs_path.exists():
         raise ToolError(f"{display_path(coder, abs_path)} does not exist")
     if abs_path.is_dir():
@@ -249,7 +252,14 @@ def read_text_file(coder, abs_path):
     data = abs_path.read_bytes()
     if b"\0" in data[:8192]:
         raise ToolError(f"{display_path(coder, abs_path)} is a binary file")
-    text = data.decode(coder.io.encoding, errors="replace")
+    try:
+        text = data.decode(coder.io.encoding, errors="strict" if strict else "replace")
+    except UnicodeDecodeError as err:
+        raise ToolError(
+            f"{display_path(coder, abs_path)} isn't valid {coder.io.encoding} text ({err.reason}"
+            f" at byte {err.start}), so editing it would change other bytes too. Use write_file"
+            " to replace it whole, or ask the user to run loom with --encoding."
+        )
     # Match io.read_text, which opens files in text mode
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -426,10 +436,15 @@ def grep(coder, pattern, path=".", glob=None, ignore_case=False, files_only=Fals
         match_name = "/" not in glob
 
     def run():
+        from loom.permissions import is_secret
+
         if base.is_file():
             candidates = [(name, base)]
         elif base.is_dir():
-            candidates = list_files(coder, base)
+            # Secret files like .env only show up when read by name, which asks first
+            candidates = [
+                (shown, p) for shown, p in list_files(coder, base) if not is_secret(shown)
+            ]
         else:
             raise ToolError(f"{name} does not exist")
 
@@ -504,7 +519,7 @@ def edit_file(coder, path, old_string, new_string, replace_all=False):
     if old_string == new_string:
         raise ToolError("old_string and new_string are the same")
 
-    before = read_text_file(coder, abs_path)
+    before = read_text_file(coder, abs_path, strict=True)
     count = before.count(old_string)
     if count == 0:
         raise ToolError(
@@ -524,7 +539,7 @@ def edit_file(coder, path, old_string, new_string, replace_all=False):
 
     def run():
         # The file may have changed while the user was deciding
-        if read_text_file(coder, abs_path) != before:
+        if read_text_file(coder, abs_path, strict=True) != before:
             raise ToolError(f"{name} changed since the edit was prepared; read it again")
         write_file_text(coder, abs_path, after)
         n = count if replace_all else 1

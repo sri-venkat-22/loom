@@ -191,6 +191,16 @@ def peek_next_section(lines: List[str], index: int) -> Tuple[List[str], List[Chu
     return context_lines, chunks, index, is_eof
 
 
+def file_lines(text: str) -> List[str]:
+    """A file's lines, split only at \\n (files are read in text mode, so that's every line
+    ending). str.splitlines() also splits at form feeds, \\x1c-\\x1e, \\x85 and U+2028/2029,
+    which rejoining the lines with \\n would turn into newlines."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def identify_files_needed(text: str) -> List[str]:
     """Extracts file paths from Update and Delete actions."""
     lines = text.splitlines()
@@ -414,7 +424,7 @@ class PatchCoder(Coder):
     ) -> Tuple[PatchAction, int, int]:
         """Parses all sections (@@, context, -, +) for a single Update File action."""
         action = PatchAction(type=ActionType.UPDATE, path="")  # Path set by caller
-        orig_lines = file_content.splitlines()  # Use splitlines for consistency
+        orig_lines = file_lines(file_content)
         current_file_index = 0  # Track position in original file content
         total_fuzz = 0
 
@@ -572,7 +582,8 @@ class PatchCoder(Coder):
                         raise DiffError(f"ADD change for {action.path} has no content")
 
                     self.io.tool_output(f"Adding {action.path}")
-                    path_obj.parent.mkdir(parents=True, exist_ok=True)
+                    if not self.dry_run:
+                        path_obj.parent.mkdir(parents=True, exist_ok=True)
                     # Ensure single trailing newline, matching reference behavior
                     content_to_write = action.new_content
                     if not content_to_write.endswith("\n"):
@@ -585,7 +596,7 @@ class PatchCoder(Coder):
                         self.io.tool_warning(
                             f"DELETE Warning: File not found, skipping: {action.path}"
                         )
-                    else:
+                    elif not self.dry_run:
                         path_obj.unlink()
 
                 elif action.type == ActionType.UPDATE:
@@ -605,6 +616,11 @@ class PatchCoder(Coder):
                     )
                     target_path_obj = pathlib.Path(target_full_path)
 
+                    if action.move_path and full_path != target_full_path:
+                        # The target is checked like any edited file: one outside the
+                        # project, or a protected one, needs an explicit yes
+                        if not self.allowed_to_edit(action.move_path):
+                            raise DiffError(f"Not allowed to move it to {action.move_path}")
                     if action.move_path:
                         self.io.tool_output(
                             f"Updating and moving {action.path} to {action.move_path}"
@@ -618,6 +634,8 @@ class PatchCoder(Coder):
                     else:
                         self.io.tool_output(f"Updating {action.path}")
 
+                    if self.dry_run:
+                        continue
                     # Ensure parent directory exists for target
                     target_path_obj.parent.mkdir(parents=True, exist_ok=True)
                     self.io.write_text(target_full_path, new_content)
@@ -648,7 +666,7 @@ class PatchCoder(Coder):
             # Should not be called otherwise, but check for safety
             raise DiffError("_apply_update called with non-update action")
 
-        orig_lines = text.splitlines()  # Use splitlines to handle endings consistently
+        orig_lines = file_lines(text)
         dest_lines: List[str] = []
         current_orig_line_idx = 0  # Tracks index in orig_lines processed so far
 

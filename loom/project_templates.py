@@ -248,11 +248,11 @@ def copy_skeleton(template, root):
     written, skipped = [], []
     for rel, source in template.skeleton_files():
         target = root / rel
-        if source.stat().st_size > MAX_SKELETON_FILE:
+        if source.stat().st_size > MAX_SKELETON_FILE or not stays_inside(root, rel):
             skipped.append(rel)
             continue
         if target.exists() or target.is_symlink():
-            if rel == ".gitignore" and merge_lines(target, source):
+            if rel == ".gitignore" and not target.is_symlink() and merge_lines(target, source):
                 written.append(rel)
             else:
                 skipped.append(rel)
@@ -261,6 +261,20 @@ def copy_skeleton(template, root):
         shutil.copyfile(source, target)
         written.append(rel)
     return written, skipped
+
+
+def stays_inside(root, rel):
+    """Whether root/rel is in root with no symlink on the way: a folder in the project, which
+    can come with a cloned repo, could otherwise send a skeleton's files anywhere."""
+    parts = Path(rel).parts
+    if not parts or ".." in parts or Path(rel).is_absolute():
+        return False
+    path = Path(root)
+    for part in parts[:-1]:
+        path = path / part
+        if path.is_symlink():
+            return False
+    return True
 
 
 def merge_lines(target, source):
