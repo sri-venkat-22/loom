@@ -317,6 +317,7 @@ export interface Choice {
 export interface StackOption {
   name: string;
   template: string | null;
+  tested?: boolean;
   language: string;
   app_type: string;
   hosting_target: string;

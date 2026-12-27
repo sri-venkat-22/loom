@@ -1212,8 +1212,15 @@ class Orchestrator:
         state = self.state
         previous = (state.data.get("stack") or {}).get("name")
         write_stack_doc(self.root, content)
-        if selected == OTHER_STACK:
-            self.io.tool_warning(OTHER_WARNING)
+        if selected == OTHER_STACK or template_name is None:
+            self.io.tool_warning(
+                OTHER_WARNING
+                if selected == OTHER_STACK
+                else (
+                    f"Note: '{selected}' has no tested Loom template; Design and Building"
+                    " will scaffold it from scratch."
+                )
+            )
 
         # Update template when it changed and no skeleton has been copied yet
         old_info = state.template_info or {}
@@ -1287,37 +1294,58 @@ class Orchestrator:
             self.io.tool_output(text)
 
     def set_stack(self, name, note=""):
-        """Directly select or change the tech stack without re-running the 5 questions."""
+        """Directly select or change the tech stack (any preset or custom slug)."""
         from loom.stack_advisor import (
             OTHER_STACK,
             StackAdvisorError,
             fallback_ranking,
             get_stack,
             load_catalog,
+            normalize_slug,
             render_stack_doc,
         )
 
-        name = name.strip()
+        raw = name.strip()
+        if not raw:
+            raise TransitionError("Name a tech stack: /project stack set NAME [NOTE]")
         catalog = load_catalog(root=self.root)
-        if name == OTHER_STACK:
+        slug = normalize_slug(raw) or OTHER_STACK
+        if raw.lower() == OTHER_STACK:
+            selected = OTHER_STACK
             template_name = None
+            tested = False
             ranking = dict(
                 recommendation=OTHER_STACK,
                 reason="Custom stack chosen by the user.",
                 options=[],
             )
         else:
-            entry = get_stack(name, catalog=catalog, root=self.root)
-            if not entry:
-                valid = ", ".join([e["name"] for e in catalog] + [OTHER_STACK])
-                raise TransitionError(f"Unknown stack {name!r}. Choose one of: {valid}.")
-            template_name = entry["template"]
-            ranking = fallback_ranking([entry], {})
+            entry = get_stack(raw, catalog=catalog, root=self.root) or get_stack(
+                slug, catalog=catalog, root=self.root
+            )
+            if entry:
+                selected = entry["name"]
+                template_name = entry["template"]
+                tested = bool(template_name)
+                ranking = fallback_ranking([entry], {})
+            else:
+                # Allow any custom stack name cleanly (no longer restricted to presets)
+                selected = slug
+                template_name = None
+                tested = False
+                note = note or raw
+                ranking = dict(
+                    recommendation=selected,
+                    reason="Custom stack chosen by the user (outside preset catalog).",
+                    options=[],
+                )
         try:
-            content = render_stack_doc(name, template_name, ranking, {}, [], note=note)
+            content = render_stack_doc(
+                selected, template_name, ranking, {}, [], note=note, tested=tested
+            )
         except StackAdvisorError as err:
             raise TransitionError(str(err))
-        return self._apply_stack_choice(name, template_name, content, reason=note, note=note)
+        return self._apply_stack_choice(selected, template_name, content, reason=note, note=note)
 
     def choose_stack(self, call_model=None, use_model=True):
         """Run the Phase 2 tech stack recommendation checkpoint. Returns True if chosen."""
@@ -1366,6 +1394,7 @@ class Orchestrator:
                 ranking = fallback_ranking(candidates, requirements)
             selected = ask_stack_choice(self.io, ranking, dropped)
             note = ""
+            tested = False
             if selected == OTHER_STACK:
                 template_name = None
                 note = (getattr(self.io, "stack_note", "") or "").strip()
@@ -1376,8 +1405,9 @@ class Orchestrator:
             else:
                 entry = get_stack(selected, catalog=catalog, root=self.root)
                 template_name = entry["template"] if entry else None
+                tested = bool(template_name)
             content = render_stack_doc(
-                selected, template_name, ranking, requirements, dropped, note=note
+                selected, template_name, ranking, requirements, dropped, note=note, tested=tested
             )
             self._apply_stack_choice(
                 selected, template_name, content, reason=ranking["reason"], note=note

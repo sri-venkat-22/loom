@@ -103,24 +103,21 @@ QUESTIONS = (
 OTHER_WARNING = "Warning: 'other' has no tested Loom template or automated free-tier deploy path."
 
 SYSTEM_PROMPT = (
-    "You are a pragmatic software architect helping a single developer choose a free-tier"
-    " tech stack. Pick only from the candidate stacks provided. When 2 or more candidates"
-    " are provided, include 2-3 of them in 'options' so the developer can meaningfully"
-    " compare trade-offs. Return ONLY valid JSON (no prose outside JSON) matching this shape:\n"
-    "{\n"
-    '  "recommendation": "<stack name>",\n'
-    '  "reason": "<one concise sentence explaining why>",\n'
-    '  "options": [\n'
-    "    {\n"
-    '      "name": "<stack name>",\n'
-    '      "pros": ["..."],\n'
-    '      "cons": ["..."],\n'
-    '      "best_fit": "<short description>",\n'
-    '      "hosting_limits": "<free-tier limits>",\n'
-    '      "score": 1\n'
-    "    }\n"
-    "  ]\n"
-    "}"
+    "You are a pragmatic software architect helping a single developer choose the BEST free-tier"
+    " tech stack for their specific project.\nYou are NOT restricted to the Loom preset catalog."
+    " Recommend 2-3 genuinely distinct, free-tier stacks that best fit this exact project idea,"
+    " PRD, and requirements (mixing Loom presets when they fit well with other popular stacks when"
+    " they fit better — e.g. Go + HTMX, SvelteKit, Next.js, Flutter, Chrome Extension,"
+    " etc.).\nAvoid paid services or stacks that require a credit card (set card_needed: true if a"
+    " card is required so code can drop it).\nReturn ONLY valid JSON (no prose outside JSON)"
+    ' matching this shape:\n{\n  "recommendation": "<stack-slug>",\n  "reason": "<one concise'
+    ' sentence explaining why>",\n  "options": [\n    {\n      "name": "<lowercase-slug, e.g.'
+    ' static-react or go-htmx>",\n      "language": "<e.g. typescript, python, go,'
+    ' python+typescript>",\n      "app_type":'
+    ' "<web-static|web-fullstack|cli|ml-pipeline|mobile|desktop|extension|other>",\n     '
+    ' "hosting_target": "<free host or local>",\n      "hosting_limits": "<free-tier limits>",\n   '
+    '   "card_needed": false,\n      "pros": ["..."],\n      "cons": ["..."],\n      "best_fit":'
+    ' "<short description>",\n      "score": 1\n    }\n  ]\n}'
 )
 
 
@@ -382,13 +379,19 @@ def build_ranking_prompt(idea, prd_text, candidates, requirements):
     parts = [
         f"Project idea: {idea}",
         f"Requirements: {json.dumps(requirements)}",
-        f"Candidate stacks (already filtered): {json.dumps(catalog_summary, indent=2)}",
+        (
+            "Tested Loom presets (reference — use when they fit well, and feel free to"
+            " propose better-fitting stacks outside this list): "
+            f"{json.dumps(catalog_summary, indent=2)}"
+        ),
     ]
     if prd_text:
         parts.append(f"PRD excerpt:\n{prd_text[:4000]}")
     parts.append(
-        f"Rank up to {MAX_OPTIONS} candidates, explain pros/cons/best_fit/hosting_limits,"
-        " and pick one recommendation."
+        f"Recommend 2-{MAX_OPTIONS} best-fit free-tier stacks for this specific project."
+        " Explain pros, cons, best_fit, hosting_target, hosting_limits, language, and"
+        " card_needed for each, and pick one recommendation. Do NOT invent a Loom template;"
+        " Loom attaches templates automatically when a name matches a preset."
     )
     return "\n\n".join(parts)
 
@@ -410,61 +413,122 @@ def extract_json_object(text):
     return json.loads(cleaned)
 
 
-def validate_ranking(data, candidates):
-    """Validate and normalize the model's ranking JSON against the filtered candidates."""
+def normalize_slug(name):
+    """Normalize a model-proposed stack name into a clean lowercase slug."""
+    if not isinstance(name, str):
+        return ""
+    return re.sub(r"[^a-z0-9._+-]+", "-", name.strip().lower()).strip("-")
+
+
+def validate_ranking(data, candidates, allow_custom=True, allow_card=False):
+    """Validate and normalize the model's ranking JSON.
+
+    When allow_custom is True (default), the model may propose any free-tier stack slug
+    for the project; preset entries from candidates keep their verified template, hosting
+    metadata, and last_checked date, while custom proposals are clearly marked
+    tested=False with template=None. Stacks requiring a credit card are dropped unless
+    allow_card is True.
+    """
     if not isinstance(data, dict):
         raise ValueError("response must be a JSON object")
     by_name = {entry["name"]: entry for entry in candidates}
-    recommendation = data.get("recommendation")
+    recommendation = normalize_slug(data.get("recommendation"))
     reason = data.get("reason")
     options = data.get("options")
 
-    if not isinstance(recommendation, str) or recommendation not in by_name:
-        raise ValueError(
-            f"'recommendation' must be one of the candidate names: {', '.join(by_name)}"
-        )
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("'reason' must be a non-empty string")
     if not isinstance(options, list) or not options:
         raise ValueError("'options' must be a non-empty list")
+    if not recommendation:
+        raise ValueError("'recommendation' must be a non-empty stack name")
+    if not allow_custom and recommendation not in by_name:
+        raise ValueError(
+            f"'recommendation' must be one of the candidate names: {', '.join(by_name)}"
+        )
 
     normalized = []
     seen = set()
     for item in options:
         if not isinstance(item, dict):
             raise ValueError("each option must be an object")
-        name = item.get("name")
-        if name not in by_name or name in seen:
+        name = normalize_slug(item.get("name"))
+        if not name or name in seen:
+            raise ValueError(f"option name {item.get('name')!r} is invalid or duplicated")
+        if not allow_custom and name not in by_name:
             raise ValueError(f"option name {name!r} is invalid or duplicated")
+
+        entry = by_name.get(name)
+        card_needed = bool(
+            entry["card_needed"] if entry is not None else item.get("card_needed", False)
+        )
+        if card_needed and not allow_card:
+            # Hard free-tier rule: never recommend stacks requiring a credit card
+            continue
+
         seen.add(name)
-        entry = by_name[name]
         pros = item.get("pros")
         cons = item.get("cons")
         if not isinstance(pros, list) or not all(isinstance(p, str) for p in pros):
             raise ValueError(f"option {name!r}: 'pros' must be a list of strings")
         if not isinstance(cons, list) or not all(isinstance(c, str) for c in cons):
             raise ValueError(f"option {name!r}: 'cons' must be a list of strings")
-        best_fit = item.get("best_fit") or "; ".join(entry.get("best_for", []))
-        hosting_limits = item.get("hosting_limits") or entry["free_limits"]
+
+        if entry is not None:
+            tested = bool(entry.get("template"))
+            template = entry["template"]
+            language = entry["language"]
+            app_type = entry["app_type"]
+            hosting_target = entry["hosting_target"]
+            hosting_limits = item.get("hosting_limits") or entry["free_limits"]
+            last_checked = entry["last_checked"]
+            best_fit = item.get("best_fit") or "; ".join(entry.get("best_for", []))
+            pros_out = pros or list(entry["pros"])
+            cons_out = cons or list(entry["cons"])
+        else:
+            tested = False
+            template = None
+            language = str(item.get("language") or "mixed").strip()
+            app_type = str(item.get("app_type") or "other").strip()
+            hosting_target = str(item.get("hosting_target") or "Local / free-tier host").strip()
+            hosting_limits = str(
+                item.get("hosting_limits") or "Verify current free-tier limits before deploying"
+            ).strip()
+            last_checked = "unverified"
+            best_fit = str(item.get("best_fit") or "Tailored for this project").strip()
+            pros_out = pros
+            cons_out = list(cons)
+            if not any("template" in c.lower() for c in cons_out):
+                cons_out.append(
+                    "No pre-tested Loom template — Design and Building scaffold it from scratch"
+                )
+
         normalized.append(
             dict(
                 name=name,
-                template=entry["template"],
-                language=entry["language"],
-                app_type=entry["app_type"],
-                hosting_target=entry["hosting_target"],
+                template=template,
+                tested=tested,
+                language=language,
+                app_type=app_type,
+                hosting_target=hosting_target,
                 hosting_limits=str(hosting_limits),
-                card_needed=entry["card_needed"],
-                last_checked=entry["last_checked"],
-                pros=pros or list(entry["pros"]),
-                cons=cons or list(entry["cons"]),
+                card_needed=card_needed,
+                last_checked=last_checked,
+                pros=pros_out,
+                cons=cons_out,
                 best_fit=str(best_fit),
                 recommended=(name == recommendation),
             )
         )
 
+    if not normalized:
+        raise ValueError("all returned options require a credit card or were invalid")
     if recommendation not in seen:
-        raise ValueError("recommended stack is missing from 'options'")
+        if allow_custom:
+            recommendation = normalized[0]["name"]
+            normalized[0]["recommended"] = True
+        else:
+            raise ValueError("recommended stack is missing from 'options'")
 
     normalized.sort(key=lambda o: (not o["recommended"],))
     return dict(
@@ -485,9 +549,12 @@ def default_model_call(coder, messages):
     return response.choices[0].message.content or ""
 
 
-def rank_with_model(coder, idea, prd_text, candidates, requirements, call_model=None):
-    """Ask the model to rank and explain candidates. Retries once on malformed output."""
-    if not candidates:
+def rank_with_model(
+    coder, idea, prd_text, candidates, requirements, call_model=None, allow_custom=True
+):
+    """Ask the model to recommend and explain 2-3 best-fit stacks (presets or open custom
+    stacks). Retries once on malformed output."""
+    if not candidates and not allow_custom:
         raise StackAdvisorError("No stacks match those requirements; choose 'other' or adjust.")
 
     invoke = call_model or (lambda messages: default_model_call(coder, messages))
@@ -502,7 +569,7 @@ def rank_with_model(coder, idea, prd_text, candidates, requirements, call_model=
         try:
             raw = invoke(messages)
             parsed = extract_json_object(raw)
-            return validate_ranking(parsed, candidates)
+            return validate_ranking(parsed, candidates, allow_custom=allow_custom)
         except Exception as err:
             last_error = err
             if attempt < MAX_MODEL_RETRIES:
@@ -541,6 +608,7 @@ def fallback_ranking(candidates, requirements):
         dict(
             name=e["name"],
             template=e["template"],
+            tested=bool(e.get("template")),
             language=e["language"],
             app_type=e["app_type"],
             hosting_target=e["hosting_target"],
@@ -625,17 +693,22 @@ def ask_stack_choice(io, ranking, dropped=None):
 # --- Document I/O ---
 
 
-def render_stack_doc(selected, template_name, ranking, requirements, dropped=None, note=""):
+def render_stack_doc(
+    selected, template_name, ranking, requirements, dropped=None, note="", tested=None
+):
     """Render loom-project/2a-tech-stack.md."""
+    if tested is None:
+        tested = bool(template_name)
     lines = [
         "# Tech Stack Decision",
         "",
         f"**Selected stack:** `{selected}`",
         f"**Template:** `{template_name or 'none'}`",
+        f"**Tested preset:** {'yes' if tested else 'no'}",
         f"**Recommended:** `{ranking['recommendation']}` — {ranking['reason']}",
         "",
     ]
-    if selected == OTHER_STACK:
+    if selected == OTHER_STACK or not tested:
         lines.extend([f"> {OTHER_WARNING}", ""])
         if note:
             lines.extend([f"**Custom stack:** {note}", ""])

@@ -48,7 +48,7 @@ export function StackCard({ entry }: { entry: AskEntry }) {
                   : "border-border bg-background"
               }`}
             >
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[14px] font-semibold text-foreground">
                   {option.name}
                 </span>
@@ -57,6 +57,13 @@ export function StackCard({ entry }: { entry: AskEntry }) {
                     Best pick
                   </span>
                 )}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                    option.tested ? "bg-success/15 text-add" : "bg-warning/15 text-warning"
+                  }`}
+                >
+                  {option.tested ? "Tested preset" : "Custom"}
+                </span>
                 {selected && (
                   <span className="ml-auto text-[11px] font-semibold text-success">✓ Selected</span>
                 )}

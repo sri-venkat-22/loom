@@ -231,6 +231,66 @@ class TestModelRanking(unittest.TestCase):
             )
         self.assertIn("2 attempts", str(ctx.exception))
 
+    def test_allows_custom_model_proposed_stacks_and_drops_card_required(self):
+        catalog = stack_advisor.load_catalog()
+        candidates, _ = stack_advisor.filter_stacks(catalog, {"app_type": "web-static"})
+        payload = json.dumps(
+            {
+                "recommendation": "go-htmx",
+                "reason": "Go + HTMX fits a lightweight hypermedia app best.",
+                "options": [
+                    {
+                        "name": "go-htmx",
+                        "language": "go",
+                        "app_type": "web-fullstack",
+                        "hosting_target": "Render (free tier)",
+                        "hosting_limits": "750 free hours/mo",
+                        "card_needed": False,
+                        "pros": ["Tiny binary", "Minimal JS"],
+                        "cons": ["Needs Go installed"],
+                        "best_fit": "Simple server-rendered apps",
+                        "score": 1,
+                    },
+                    {
+                        "name": "static-react",
+                        "pros": ["Zero backend"],
+                        "cons": ["No server DB"],
+                        "best_fit": "Static client apps",
+                        "hosting_limits": "Unlimited bandwidth",
+                        "score": 2,
+                    },
+                    {
+                        "name": "paid-cloud-pro",
+                        "language": "typescript",
+                        "card_needed": True,
+                        "pros": ["Managed"],
+                        "cons": ["Requires card"],
+                        "best_fit": "Paid apps",
+                        "score": 3,
+                    },
+                ],
+            }
+        )
+        ranking = stack_advisor.rank_with_model(
+            None,
+            "A habit tracker",
+            "",
+            candidates,
+            {"app_type": "web-fullstack"},
+            call_model=lambda _msgs: payload,
+        )
+        names = [o["name"] for o in ranking["options"]]
+        self.assertEqual(names, ["go-htmx", "static-react"])
+        self.assertNotIn("paid-cloud-pro", names)
+        go_opt = ranking["options"][0]
+        self.assertFalse(go_opt["tested"])
+        self.assertIsNone(go_opt["template"])
+        self.assertEqual(go_opt["last_checked"], "unverified")
+        self.assertTrue(any("template" in c.lower() for c in go_opt["cons"]))
+        react_opt = ranking["options"][1]
+        self.assertTrue(react_opt["tested"])
+        self.assertEqual(react_opt["template"], "static-react")
+
 
 class TestStackStateAndOrchestrator(unittest.TestCase):
     def test_choice_persists_across_reload_and_feeds_design_building(self):
@@ -377,9 +437,22 @@ class TestTemplatesGenerateAndPass(unittest.TestCase):
                         self.assertIn("build", pkg["scripts"])
                         self.assertIn("test", pkg["scripts"])
 
-    def test_unknown_stack_set_raises(self):
+    def test_empty_stack_set_raises(self):
         with GitTemporaryDirectory() as root:
             orch = Orchestrator(make_coder(root))
             orch.new_project("Idea")
             with self.assertRaises(TransitionError):
-                orch.set_stack("nonexistent-stack")
+                orch.set_stack("   ")
+
+    def test_custom_stack_set_works_outside_catalog(self):
+        with GitTemporaryDirectory() as root:
+            io = MagicMock()
+            io.yes = None
+            orch = Orchestrator(make_coder(root, io))
+            orch.new_project("Mobile habit app")
+            orch.set_stack("flutter-sqlite", note="Cross-platform mobile app")
+            self.assertEqual(orch.state.data["stack"]["name"], "flutter-sqlite")
+            self.assertIsNone(orch.state.data["stack"]["template"])
+            text = (Path(root) / STACK_DOC).read_text(encoding="utf-8")
+            self.assertIn("**Tested preset:** no", text)
+            self.assertIn("Cross-platform mobile app", text)
