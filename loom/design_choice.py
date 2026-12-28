@@ -27,23 +27,17 @@ SKIP_STACKS = frozenset({"python-cli", "node-cli", "ml-pipeline"})
 SKIP_APP_TYPES = frozenset({"cli", "ml-pipeline"})
 
 FALLBACK_SYSTEM_PROMPT = (
-    "You are a UI/UX designer creating self-contained HTML+CSS mockups of a web app's"
-    " main screen for a single developer to compare visual directions.\n"
-    "Each mockup MUST be complete, responsive, styled with inline <style> CSS (no external"
-    " CDN scripts, no <script> tags, no external font dependencies required to look good),"
-    " and visually distinct from the other variants.\n"
-    "Return ONLY valid JSON (no prose outside JSON) matching this shape:\n"
-    "{\n"
-    '  "variants": [\n'
-    "    {\n"
-    '      "id": "<lowercase-slug, e.g. variant-1>",\n'
-    '      "title": "<short name>",\n'
-    '      "style": "<visual style summary>",\n'
-    '      "notes": "<key layout, colors, and typography choices>",\n'
-    '      "html": "<!doctype html>..."\n'
-    "    }\n"
-    "  ]\n"
-    "}"
+    "You are a UI/UX designer creating ONE self-contained HTML+CSS mockup of a web app's"
+    " main screen so a developer can compare visual directions.\n"
+    "Output ONLY raw HTML (no JSON, no explanation outside HTML). Start with these three"
+    " comment lines, then a complete <!doctype html> document:\n"
+    "<!-- TITLE: Short Name -->\n"
+    "<!-- STYLE: One-line visual style summary -->\n"
+    "<!-- NOTES: Key layout, colors, and typography choices -->\n"
+    "<!doctype html>\n"
+    '<html lang="en">...</html>\n'
+    "Rules: inline <style> CSS only, compact (~60-120 lines), responsive, NO <script>"
+    " tags, NO external CDN scripts or fonts required to look good."
 )
 
 SECONDARY_SYSTEM_PROMPT = (
@@ -459,49 +453,146 @@ def validate_html_variants(data, count):
     return normalized
 
 
+def parse_html_mockup(text, fallback_id, fallback_style=""):
+    """Parse a raw HTML mockup with optional TITLE/STYLE/NOTES header comments.
+
+    Also accepts legacy JSON responses shaped like {"variants": [{...}]} so existing
+    mocks and structured-output callers continue to work.
+    """
+    if not text or not isinstance(text, str):
+        raise ValueError("empty response")
+    cleaned = text.strip()
+
+    # Accept legacy JSON format transparently if a caller/model returns it
+    if cleaned.startswith("{") or cleaned.startswith("```json"):
+        try:
+            parsed = extract_json_object(cleaned)
+            variants = validate_html_variants(parsed, 1)
+            return variants[0]
+        except Exception:
+            pass
+
+    # Strip optional ```html ... ``` markdown fence
+    fence = re.search(r"```(?:html)?\s*(.*?)```", cleaned, re.DOTALL | re.IGNORECASE)
+    if fence and "<" in fence.group(1):
+        cleaned = fence.group(1).strip()
+
+    # Extract optional metadata comments
+    title_m = re.search(r"<!--\s*TITLE:\s*([^-\n>][^>\n]*?)\s*-->", cleaned, re.IGNORECASE)
+    style_m = re.search(r"<!--\s*STYLE:\s*([^-\n>][^>\n]*?)\s*-->", cleaned, re.IGNORECASE)
+    notes_m = re.search(r"<!--\s*NOTES:\s*([^-\n>][^>\n]*?)\s*-->", cleaned, re.IGNORECASE)
+
+    # Locate the start of the actual HTML document
+    doc_start = re.search(r"<!doctype\s+html|<html|<body|<div|<main", cleaned, re.IGNORECASE)
+    if not doc_start:
+        raise ValueError("response did not contain HTML markup")
+    html = cleaned[doc_start.start() :].strip()
+    if "<" not in html or ">" not in html:
+        raise ValueError("response did not contain complete HTML markup")
+
+    return dict(
+        id=safe_design_id(fallback_id),
+        title=title_m.group(1).strip() if title_m else f"Design {fallback_id.split('-')[-1]}",
+        style=style_m.group(1).strip() if style_m else fallback_style,
+        notes=notes_m.group(1).strip() if notes_m else "",
+        html=html,
+    )
+
+
 def generate_html_variants(coder, brief, count, root, call_model=None, feedback=""):
-    """Fallback generator: asks the main model for self-contained HTML mockups."""
+    """Fallback generator: asks the main model for one self-contained HTML mockup per call.
+
+    Generating raw HTML avoids JSON quote/newline escaping failures across LLMs (such as
+    double quotes inside CSS font-family rules or truncated multi-page JSON payloads).
+    """
     count = clamp_variants(count)
     invoke = call_model or (lambda messages: default_model_call(coder, messages))
-    prompt_parts = [
-        f"Project idea: {brief['idea']}",
-        f"Design brief:\n{format_brief(brief)}",
-        (
-            f"Create exactly {count} distinct self-contained HTML+CSS mockups for the"
-            f" MAIN SCREEN ONLY ({brief['main_screen']}). Do NOT include <script> tags"
-            " or external scripts."
-        ),
-    ]
-    if feedback:
-        prompt_parts.append(f"Apply this requested change to the designs: {feedback}")
-    messages = [
-        {"role": "system", "content": FALLBACK_SYSTEM_PROMPT},
-        {"role": "user", "content": "\n\n".join(prompt_parts)},
-    ]
-
-    last_error = None
-    for attempt in range(MAX_MODEL_RETRIES + 1):
-        try:
-            raw = invoke(messages)
-            parsed = extract_json_object(raw)
-            variants = validate_html_variants(parsed, count)
-            return [save_variant(root, v, source="html-fallback") for v in variants]
-        except Exception as err:
-            last_error = err
-            if attempt < MAX_MODEL_RETRIES:
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Your previous output was invalid ({err}). "
-                            "Reply ONLY with valid JSON matching the requested schema."
-                        ),
-                    }
-                )
-    raise DesignChoiceError(
-        f"Could not generate HTML design mockups after {MAX_MODEL_RETRIES + 1} attempts:"
-        f" {last_error}"
+    directions = (
+        "Minimalist light layout with generous whitespace and crisp accent color",
+        "Modern dark slate workspace with subtle borders and vivid accent highlights",
+        "Warm editorial card layout with bold typography and strong visual hierarchy",
     )
+
+    saved = []
+    # Support legacy single-call JSON mock that returns all variants at once
+    if call_model is not None:
+        prompt_parts = [
+            f"Project idea: {brief['idea']}",
+            f"Design brief:\n{format_brief(brief)}",
+            f"Direction: {directions[0]}",
+            (
+                "Create a self-contained HTML+CSS mockup for the MAIN SCREEN ONLY"
+                f" ({brief['main_screen']}). Output raw HTML only; NO <script> tags."
+            ),
+        ]
+        if feedback:
+            prompt_parts.append(f"Apply this requested change: {feedback}")
+        first_messages = [
+            {"role": "system", "content": FALLBACK_SYSTEM_PROMPT},
+            {"role": "user", "content": "\n\n".join(prompt_parts)},
+        ]
+        try:
+            first_raw = invoke(first_messages)
+            if isinstance(first_raw, str) and (
+                first_raw.strip().startswith("{") or first_raw.strip().startswith("```json")
+            ):
+                parsed = extract_json_object(first_raw)
+                variants = validate_html_variants(parsed, count)
+                return [save_variant(root, v, source="html-fallback") for v in variants]
+            first_variant = parse_html_mockup(first_raw, "variant-1", directions[0])
+            saved.append(save_variant(root, first_variant, source="html-fallback"))
+        except Exception as err:
+            raise DesignChoiceError(f"Could not generate HTML design mockup: {err}")
+        start_idx = 1
+    else:
+        start_idx = 0
+
+    for idx in range(start_idx, count):
+        vid = f"variant-{idx + 1}"
+        direction = directions[idx % len(directions)]
+        prompt_parts = [
+            f"Project idea: {brief['idea']}",
+            f"Design brief:\n{format_brief(brief)}",
+            f"Visual direction for {vid}: {direction}",
+            (
+                "Create ONE self-contained HTML+CSS mockup for the MAIN SCREEN ONLY"
+                f" ({brief['main_screen']}). Output raw HTML only (no JSON, no <script> tags,"
+                " keep CSS compact ~60-120 lines)."
+            ),
+        ]
+        if feedback:
+            prompt_parts.append(f"Apply this requested change: {feedback}")
+        messages = [
+            {"role": "system", "content": FALLBACK_SYSTEM_PROMPT},
+            {"role": "user", "content": "\n\n".join(prompt_parts)},
+        ]
+
+        last_error = None
+        for attempt in range(MAX_MODEL_RETRIES + 1):
+            try:
+                raw = invoke(messages)
+                variant = parse_html_mockup(raw, vid, direction)
+                saved.append(save_variant(root, variant, source="html-fallback"))
+                last_error = None
+                break
+            except Exception as err:
+                last_error = err
+                if attempt < MAX_MODEL_RETRIES:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"That output wasn't valid HTML ({err}). "
+                                "Reply ONLY with raw HTML starting with <!doctype html>."
+                            ),
+                        }
+                    )
+        if last_error is not None:
+            raise DesignChoiceError(
+                f"Could not generate HTML design mockup for {vid} after "
+                f"{MAX_MODEL_RETRIES + 1} attempts: {last_error}"
+            )
+    return saved
 
 
 # --- Orchestrating selection & secondary screens ---

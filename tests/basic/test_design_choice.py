@@ -213,3 +213,33 @@ class TestStitchAndFallback(unittest.TestCase):
             self.assertTrue(
                 (Path(root) / DESIGNS_DIR / "variant-1" / "screens" / "settings.html").is_file()
             )
+
+    def test_raw_html_mockups_handle_css_quotes_and_fences(self):
+        with GitTemporaryDirectory() as root:
+            brief = design_choice.build_design_brief("To-do app")
+            replies = iter(
+                [
+                    (
+                        "```html\n<!-- TITLE: Crisp Light -->\n<!-- STYLE: Minimalist light"
+                        " -->\n<!-- NOTES: High contrast sky blue -->\n<!doctype"
+                        ' html><html><head><style>body{font-family:"Segoe'
+                        ' UI",sans-serif;}</style></head><body><h1>Tasks</h1></body></html>\n```'
+                    ),
+                    (
+                        "<!-- TITLE: Slate Dark -->\n<!-- STYLE: Modern dark workspace -->\n<!--"
+                        "NOTES: Indigo accents -->\n"
+                        "<!doctype html><html><head>"
+                        "<style>body{background:#0f172a;color:#fff;}</style></head>"
+                        "<body><h1>Tasks Dark</h1></body></html>"
+                    ),
+                ]
+            )
+            saved = design_choice.generate_html_variants(
+                None, brief, count=2, root=root, call_model=lambda _msgs: next(replies)
+            )
+            self.assertEqual(len(saved), 2)
+            self.assertEqual(saved[0]["title"], "Crisp Light")
+            self.assertEqual(saved[0]["style"], "Minimalist light")
+            self.assertIn('"Segoe UI"', saved[0]["html"])
+            self.assertEqual(saved[1]["title"], "Slate Dark")
+            self.assertEqual(saved[1]["id"], "variant-2")
