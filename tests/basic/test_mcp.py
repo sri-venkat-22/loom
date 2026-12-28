@@ -715,3 +715,44 @@ class TestAgentWithMcp(HomeDirMixin, unittest.TestCase):
                     ),
                     1,
                 )
+
+
+class TestToolParametersRefs(unittest.TestCase):
+    def test_inlines_resolvable_refs_and_strips_dangling_or_cyclic_refs(self):
+        from loom.mcp import tool_parameters
+
+        tool = {
+            "name": "generate",
+            "inputSchema": {
+                "type": "object",
+                "$defs": {
+                    "Screen": {
+                        "type": "object",
+                        "properties": {"id": {"type": "string"}},
+                    },
+                    "Node": {
+                        "type": "object",
+                        "properties": {"next": {"$ref": "#/$defs/Node"}},
+                    },
+                },
+                "properties": {
+                    "screenInstances": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "ok": {"$ref": "#/$defs/Screen"},
+                                "variantScreenInstance": {"$ref": "#/$defs/Missing"},
+                                "tree": {"$ref": "#/$defs/Node"},
+                            },
+                        },
+                    }
+                },
+            },
+        }
+        params = tool_parameters(tool)
+        self.assertNotIn("$defs", params)
+        props = params["properties"]["screenInstances"]["items"]["properties"]
+        self.assertEqual(props["ok"], {"type": "object", "properties": {"id": {"type": "string"}}})
+        self.assertEqual(props["variantScreenInstance"], {"type": "object"})
+        self.assertEqual(props["tree"]["properties"]["next"], {"type": "object"})
