@@ -123,6 +123,12 @@ any filtered-out stacks, and **Other (custom)** with an untested-stack warning. 
 **Select** button (or press `1`, `2`, `3`, or `o`) to save the choice to
 `loom-project/2a-tech-stack.md`.
 
+For web/UI projects, the **Design Choice** picker then shows 2–3 main-screen variants side
+by side (Google Stitch screenshots or self-contained HTML mockups inside a strict
+script-disabled `<iframe sandbox="">`), with **Select** buttons (`1`, `2`, `3`) and one
+round of **Change this** feedback (`c`). Once selected, Loom writes `loom-project/DESIGN.md`
+for Building to follow.
+
 When [parallel builders](project.md#parallel-builders) build the work packages, the chat
 shows each builder's work in a lane of its own, side by side, with its package's name and
 a dot that blinks while it works. Their questions show in the conversation itself,

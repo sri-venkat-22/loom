@@ -389,7 +389,7 @@ class TestPhaseCoder(unittest.TestCase):
 
 def run_project(*scripts, io=None):
     coder = make_coder(io, allow=[f"bash({sys.executable} -m pytest*)"])
-    coder.project_settings = dict(stack_advisor=False)
+    coder.project_settings = dict(stack_advisor=False, design_choice=False)
     llm = FakeLLM(*[step for script in scripts for step in script])
     orchestrator = Orchestrator(coder)
     orchestrator.new_project(IDEA)

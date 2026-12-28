@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Response
 
 from loom.memory import ProjectDB, ProjectMemory, ProjectMemoryError
 from loom.models import MODEL_ALIASES
-from loom.phases import PHASES, PHASES_BY_KEY, SPEC, STACK_DOC
+from loom.phases import DESIGN_DOC, PHASES, PHASES_BY_KEY, SPEC, STACK_DOC
 from loom.project_report import FORMATS, ProjectReport, ReportError, export_bytes
 from loom.sessions import list_sessions
 
@@ -17,7 +17,7 @@ from .project import read_state, timeline
 
 # The /project documents, which can be read as soon as a phase writes them, before loom's
 # own list of the project's files includes them
-DOCUMENTS = {phase.document for phase in PHASES} | {SPEC.document, STACK_DOC}
+DOCUMENTS = {phase.document for phase in PHASES} | {SPEC.document, STACK_DOC, DESIGN_DOC}
 
 # Largest file the viewer opens
 MAX_FILE_BYTES = 1_000_000
@@ -211,6 +211,47 @@ def make_router(io):
             data,
             media_type=REPORT_TYPES[fmt],
             headers={"Content-Disposition": f'attachment; filename="report.{fmt}"'},
+        )
+
+    @router.get("/designs/{design_id}/screenshot")
+    def design_screenshot(design_id: str):
+        """Serve a saved design variant's screenshot safely from loom-project/designs/."""
+        from loom.design_choice import DesignChoiceError, design_dir
+
+        try:
+            folder = design_dir(root(), design_id)
+        except DesignChoiceError as err:
+            raise HTTPException(400, str(err))
+        path = folder / "screenshot.png"
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, f"No screenshot for design {design_id!r}")
+        return Response(
+            path.read_bytes(),
+            media_type="image/png",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
+    @router.get("/designs/{design_id}/html")
+    def design_html(design_id: str):
+        """Serve a design variant's HTML with strict CSP sandbox (no scripts)."""
+        from loom.design_choice import DesignChoiceError, design_dir
+
+        try:
+            folder = design_dir(root(), design_id)
+        except DesignChoiceError as err:
+            raise HTTPException(400, str(err))
+        path = folder / "index.html"
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, f"No HTML mockup for design {design_id!r}")
+        return Response(
+            path.read_bytes(),
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Security-Policy": (
+                    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: https:;"
+                ),
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @router.get("/models")

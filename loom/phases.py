@@ -17,6 +17,8 @@ from loom.coders import phase_prompts
 
 DOCS_DIR = "loom-project"
 STACK_DOC = f"{DOCS_DIR}/2a-tech-stack.md"
+DESIGNS_DIR = f"{DOCS_DIR}/designs"
+DESIGN_DOC = f"{DOCS_DIR}/DESIGN.md"
 
 READ_TOOLS = ("read_file", "list_dir", "glob", "grep")
 WRITE_TOOLS = ("write_file", "edit_file")

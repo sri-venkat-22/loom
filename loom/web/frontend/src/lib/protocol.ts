@@ -5,7 +5,15 @@ export const PROTOCOL_VERSION = 1;
 
 export type Level = "info" | "warning" | "error";
 export type AskKind =
-  "confirm" | "permission" | "choice" | "checkpoint" | "plan" | "stack" | "prompt" | "edit";
+  | "confirm"
+  | "permission"
+  | "choice"
+  | "checkpoint"
+  | "plan"
+  | "stack"
+  | "design"
+  | "prompt"
+  | "edit";
 export type PhaseStatus = "pending" | "running" | "review" | "approved";
 export type PermissionMode = "ask" | "accept-edits" | "plan" | "bypass";
 
@@ -343,6 +351,34 @@ export interface StackInfo {
   warning: string;
 }
 
+export interface DesignBrief {
+  idea: string;
+  main_screen: string;
+  secondary_screens: string[];
+  devices: string;
+  tone: string;
+  colors: string;
+}
+
+export interface DesignVariant {
+  id: string;
+  title: string;
+  style: string;
+  notes: string;
+  source: string;
+  html: string;
+  html_path: string;
+  notes_path: string;
+  screenshot_path: string | null;
+}
+
+export interface DesignInfo {
+  brief: DesignBrief;
+  source: string;
+  can_revise: boolean;
+  variants: DesignVariant[];
+}
+
 export interface AskEvent {
   type: "ask";
   ask_id: string;
@@ -357,6 +393,7 @@ export interface AskEvent {
   checkpoint: Checkpoint | null;
   plan: PlanInfo | null;
   stack: StackInfo | null;
+  design: DesignInfo | null;
 }
 
 export interface AskResolvedEvent {

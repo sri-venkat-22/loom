@@ -101,6 +101,7 @@ class WebPrompt:
             checkpoint=ask.get("checkpoint"),
             plan=ask.get("plan"),
             stack=ask.get("stack"),
+            design=ask.get("design"),
         )
         if ask["kind"] == "plan" and value:
             # "keep planning" can carry the user's feedback on the lines after it
@@ -110,6 +111,10 @@ class WebPrompt:
             # "other" can carry the user's custom stack note on the lines after it
             value, _, note = value.partition("\n")
             self.io.stack_note = note.strip()
+        if ask["kind"] == "design" and value:
+            # "change this" can carry the user's feedback on the lines after it
+            value, _, feedback = value.partition("\n")
+            self.io.design_feedback = feedback.strip()
         return value
 
 
@@ -216,6 +221,8 @@ class WebIO(InputOutput):
         self.plan_feedback = ""
         # What the user wrote on the stack card with "Other (custom)"
         self.stack_note = ""
+        # What the user wrote on the design picker with "Change this"
+        self.design_feedback = ""
         # The coder whose checkpoints the rewind buttons show, and the turn each
         # checkpoint was taken in
         self.rewind_coder = None
@@ -581,19 +588,27 @@ class WebIO(InputOutput):
         checkpoint=None,
         plan=None,
         stack=None,
+        design=None,
     ):
         # The answer is the choice without the parentheses that mark its key
         labels = [(choice, choice.capitalize()) for choice in choice_keys(choices)]
-        kind = "checkpoint" if checkpoint else "plan" if plan else "stack" if stack else "choice"
+        kind = (
+            "checkpoint"
+            if checkpoint
+            else "plan" if plan else "stack" if stack else "design" if design else "choice"
+        )
         if plan:
             plan = dict(plan, text=sanitize_for_display(plan["text"]))
             self.plan_feedback = ""
         if stack:
             self.stack_note = ""
+        if design:
+            self.design_feedback = ""
         with self.asking(kind, question, labels, default or labels[0][0]):
             self.pending_ask["checkpoint"] = checkpoint
             self.pending_ask["plan"] = plan
             self.pending_ask["stack"] = stack
+            self.pending_ask["design"] = design
             if checkpoint and self.project_watcher:
                 # The phase is waiting for review now
                 self.project_watcher.refresh()
@@ -606,6 +621,7 @@ class WebIO(InputOutput):
                 checkpoint=checkpoint,
                 plan=plan,
                 stack=stack,
+                design=design,
             )
 
     def plan_feedback_ask(self):

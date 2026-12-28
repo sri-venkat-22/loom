@@ -34,6 +34,7 @@ PROJECT_SUBCOMMANDS = (
     "run",
     "status",
     "stack",
+    "design",
     "approve",
     "edit",
     "reject",
@@ -1738,7 +1739,7 @@ class Commands:
         return list(PROJECT_SUBCOMMANDS) + [phase.key for phase in PHASES]
 
     def cmd_project(self, args):
-        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset"  # noqa
+        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], design [choose [--variants N]|redo|select ID], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset"  # noqa
         from loom.deploy import DeployError
         from loom.orchestrator import Orchestrator, TransitionError
 
@@ -1789,6 +1790,32 @@ class Commands:
                 else:
                     self.io.tool_error(
                         f"Unknown stack action {action!r}. Use: /project stack [choose|set NAME]"
+                    )
+            elif sub == "design":
+                parts = rest.split()
+                action = parts[0].lower() if parts else "show"
+                if action in ("show", "view"):
+                    orchestrator.show_design()
+                elif action in ("choose", "redo", "generate"):
+                    count = None
+                    force = action == "redo"
+                    for i, token in enumerate(parts[1:], start=1):
+                        if token == "--variants" and i + 1 < len(parts):
+                            count = parts[i + 1]
+                        elif token.startswith("--variants="):
+                            count = token.split("=", 1)[1]
+                        elif token == "--fresh":
+                            force = True
+                    orchestrator.choose_design(count=count, force=force)
+                elif action == "select":
+                    if len(parts) < 2:
+                        self.io.tool_error("Name a variant: /project design select ID")
+                        return
+                    orchestrator.select_design(parts[1])
+                else:
+                    self.io.tool_error(
+                        f"Unknown design action {action!r}."
+                        " Use: /project design [choose [--variants N]|redo|select ID]"
                     )
             elif sub == "run":
                 orchestrator.run()
