@@ -42,6 +42,7 @@ from loom.memory import (
     chroma_installed,
 )
 from loom.phases import (
+    DESIGN_DOC,
     PHASES,
     PHASES_BY_KEY,
     STACK_DOC,
@@ -91,6 +92,7 @@ DEFAULT_SETTINGS = dict(
     build_workers=3,
     allow_deploy=False,
     stack_advisor=True,
+    design_choice=True,
 )
 # A work plan may have this many packages per builder
 PACKAGES_PER_WORKER = 3
@@ -792,6 +794,15 @@ class Orchestrator:
             if stack_text:
                 parts.append(f"# The tech stack decision ({STACK_DOC})\n\n{stack_text}")
                 inline.append(STACK_DOC)
+        if phase.key in ("design", "building", "testing"):
+            design_text = self.design_doc_text()
+            if design_text:
+                parts.append(
+                    f"# The chosen design ({DESIGN_DOC})\n\n"
+                    "Follow this design specification (colors, fonts, spacing, components, "
+                    f"and screens) when designing and building the UI.\n\n{design_text}"
+                )
+                inline.append(DESIGN_DOC)
 
         feedback = data.get("feedback")
         decisions = self.decisions_context()
@@ -1162,7 +1173,228 @@ class Orchestrator:
                     self._record_template_stack(state.template_info["name"])
                 elif not self.choose_stack():
                     return False
+        if (
+            phase.key == "planning"
+            and self.settings.get("design_choice", True)
+            and not (state.data.get("design_choice") or {}).get("selected")
+        ):
+            if not self.choose_design():
+                return False
         return True
+
+    # Design choice (loom/design_choice.py)
+
+    def design_doc_text(self):
+        """Contents of loom-project/DESIGN.md, or '' if missing."""
+        path = self.root / DESIGN_DOC
+        try:
+            text = read_project_file(self.root, path)
+        except OSError:
+            return ""
+        return (text or "").strip()
+
+    def show_design(self):
+        """Show the current design choice or saved variants."""
+        from loom.design_choice import load_saved_variants, should_skip
+
+        if should_skip(self.state, self.stack_doc_text()):
+            self.io.tool_output("Design choice is skipped for CLI and ML pipeline projects.")
+            return
+        info = self.state.data.get("design_choice") if self.state else None
+        if info and info.get("selected"):
+            self.io.tool_output(
+                f"Selected design: {info['selected']} (source: {info.get('source', 'unknown')})"
+                f" · {DESIGN_DOC}"
+            )
+            text = self.design_doc_text()
+            if text:
+                self.io.tool_output()
+                self.io.tool_output(text)
+            return
+        saved = load_saved_variants(self.root)
+        if saved:
+            self.io.tool_output(
+                f"Found {len(saved)} saved design variant(s). Run /project design choose to pick"
+                " one without regenerating."
+            )
+            for v in saved:
+                self.io.tool_output(f"  - {v['id']}: {v.get('title', '')} ({v['html_path']})")
+        else:
+            self.io.tool_output(
+                "No design chosen yet. Run /project design choose (or /project run after"
+                " selecting a web stack)."
+            )
+
+    def select_design(self, design_id, call_model=None):
+        """Select a saved design variant by id, generate secondary screens, write DESIGN.md."""
+        from loom.design_choice import (
+            DesignChoiceError,
+            build_design_brief,
+            load_saved_variants,
+            safe_design_id,
+            write_selected_design,
+        )
+
+        try:
+            slug = safe_design_id(design_id)
+        except DesignChoiceError as err:
+            raise TransitionError(str(err))
+        variants = load_saved_variants(self.root)
+        chosen = next((v for v in variants if v["id"] == slug), None)
+        if not chosen:
+            raise TransitionError(
+                f"No saved design variant {slug!r}. Run /project design choose first."
+            )
+        prd = self.document_text(PHASES_BY_KEY["planning"])
+        brief = build_design_brief(self.state.idea, prd, self.stack_doc_text())
+        out_path, screen_paths = write_selected_design(
+            self.root, chosen, brief, self.coder, call_model=call_model
+        )
+        self.state.data["design_choice"] = dict(
+            selected=chosen["id"],
+            title=chosen.get("title", chosen["id"]),
+            source=chosen.get("source", "html-fallback"),
+            document=DESIGN_DOC,
+            screens=[p for _t, p in screen_paths],
+            updated=now(),
+        )
+        self.state.save()
+        self.decide(
+            PHASES_BY_KEY["planning"],
+            "decision",
+            (
+                f"Selected design '{chosen['id']}' ({chosen.get('source', 'html-fallback')})"
+                f" — spec saved to {DESIGN_DOC}"
+            ),
+            source=self.checkpoint_source(),
+        )
+        self.io.tool_output(f"Selected design '{chosen['id']}' and wrote {out_path.name}.")
+        return chosen["id"]
+
+    def choose_design(self, count=None, call_model=None, server=None, force=False, transport=None):
+        """Run Phase 3 design choice (skipped for CLI/ML). Reuses saved variants on restart."""
+        from loom import stitch
+        from loom.design_choice import (
+            DesignChoiceError,
+            StitchFallbackNeeded,
+            ask_design_choice,
+            build_design_brief,
+            clamp_variants,
+            clear_saved_variants,
+            generate_html_variants,
+            generate_stitch_variants,
+            load_saved_variants,
+            should_skip,
+            write_selected_design,
+        )
+
+        if should_skip(self.state, self.stack_doc_text()):
+            self.io.tool_output("Skipping design choice for CLI / ML pipeline project.")
+            self.state.data["design_choice"] = dict(skipped=True, updated=now())
+            self.state.save()
+            return True
+
+        prd = self.document_text(PHASES_BY_KEY["planning"])
+        brief = build_design_brief(self.state.idea, prd, self.stack_doc_text())
+        count = clamp_variants(count)
+        dc_state = self.state.data.setdefault("design_choice", {})
+        can_revise = not dc_state.get("revised", False)
+
+        # Reuse saved variants after a restart so quota is never spent twice
+        variants = [] if force else load_saved_variants(self.root)
+        if variants:
+            source = variants[0].get("source", "saved")
+            self.io.tool_output(
+                f"Reusing {len(variants)} saved design variant(s) from loom-project/designs/."
+            )
+        else:
+            stitch_server = server if server is not None else stitch.find_server(self.coder.mcp)
+            try:
+                if stitch_server is None:
+                    raise StitchFallbackNeeded("Stitch MCP server is not connected.")
+                variants = generate_stitch_variants(
+                    stitch_server, brief, count, self.root, transport=transport
+                )
+                source = "stitch"
+            except StitchFallbackNeeded as err:
+                self.io.tool_warning(f"{err} Falling back to self-contained HTML mockups.")
+                try:
+                    variants = generate_html_variants(
+                        self.coder, brief, count, self.root, call_model=call_model
+                    )
+                    source = "html-fallback"
+                except DesignChoiceError as gen_err:
+                    self.io.tool_error(str(gen_err))
+                    return False
+            dc_state["source"] = source
+            dc_state["variants"] = [v["id"] for v in variants]
+            self.state.save()
+
+        while True:
+            selected_id, feedback = ask_design_choice(
+                self.io, variants, brief, source, can_revise=can_revise
+            )
+            if selected_id:
+                chosen = next((v for v in variants if v["id"] == selected_id), variants[0])
+                out_path, screen_paths = write_selected_design(
+                    self.root, chosen, brief, self.coder, call_model=call_model
+                )
+                dc_state.update(
+                    selected=chosen["id"],
+                    title=chosen.get("title", chosen["id"]),
+                    source=chosen.get("source", source),
+                    document=DESIGN_DOC,
+                    screens=[p for _t, p in screen_paths],
+                    updated=now(),
+                )
+                self.state.save()
+                self.decide(
+                    PHASES_BY_KEY["planning"],
+                    "decision",
+                    (
+                        f"Selected design '{chosen['id']}' ({chosen.get('source', source)})"
+                        f" — spec saved to {DESIGN_DOC}"
+                    ),
+                    source=self.checkpoint_source(),
+                )
+                self.io.tool_output(f"Saved chosen design '{chosen['id']}' and wrote {DESIGN_DOC}.")
+                return True
+
+            if not can_revise:
+                self.io.tool_warning("One revision round has already been used; pick a variant.")
+                continue
+
+            # One round of "change this"
+            can_revise = False
+            dc_state["revised"] = True
+            self.state.save()
+            clear_saved_variants(self.root)
+            stitch_server = server if server is not None else stitch.find_server(self.coder.mcp)
+            try:
+                if stitch_server is None:
+                    raise StitchFallbackNeeded("Stitch MCP server is not connected.")
+                variants = generate_stitch_variants(
+                    stitch_server, brief, count, self.root, feedback=feedback, transport=transport
+                )
+                source = "stitch"
+            except StitchFallbackNeeded as err:
+                self.io.tool_warning(f"{err} Falling back to self-contained HTML mockups.")
+                try:
+                    variants = generate_html_variants(
+                        self.coder,
+                        brief,
+                        count,
+                        self.root,
+                        call_model=call_model,
+                        feedback=feedback,
+                    )
+                    source = "html-fallback"
+                except DesignChoiceError as gen_err:
+                    self.io.tool_error(str(gen_err))
+                    return False
+            dc_state["source"] = source
+            dc_state["variants"] = [v["id"] for v in variants]
+            self.state.save()
 
     # Tech stack recommendation (loom/stack_advisor.py)
 

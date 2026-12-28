@@ -164,10 +164,59 @@ def tool_name(server, tool):
     return name
 
 
+def _lookup_json_pointer(root, pointer):
+    """Resolve a local JSON Pointer like '#/$defs/Foo' against root, or None."""
+    if not isinstance(pointer, str) or not pointer.startswith("#/"):
+        return None
+    node = root
+    for part in pointer[2:].split("/"):
+        key = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and key in node:
+            node = node[key]
+        else:
+            return None
+    return node
+
+
+def _resolve_refs(node, root, seen=frozenset()):
+    """Inline resolvable local '$ref' entries and strip unresolvable/cyclic ones.
+
+    Some MCP servers (such as Google Stitch) emit dangling '$ref' pointers that strict
+    providers like AWS Bedrock reject with Invalid JSON schema.
+    """
+    if isinstance(node, list):
+        return [_resolve_refs(item, root, seen) for item in node]
+    if not isinstance(node, dict):
+        return node
+    if "$ref" in node:
+        ref = node["$ref"]
+        siblings = {k: _resolve_refs(v, root, seen) for k, v in node.items() if k != "$ref"}
+        target = None if ref in seen else _lookup_json_pointer(root, ref)
+        if isinstance(target, dict):
+            resolved = _resolve_refs(target, root, seen | {ref})
+            if isinstance(resolved, dict):
+                resolved = dict(resolved)
+                resolved.update(siblings)
+                return resolved
+        # Dangling, external, or cyclic $ref: drop it and leave a valid schema object
+        if not siblings:
+            return {"type": "object"}
+        if "type" not in siblings and "properties" not in siblings and "anyOf" not in siblings:
+            siblings["type"] = "object"
+        return siblings
+    return {
+        k: _resolve_refs(v, root, seen)
+        for k, v in node.items()
+        if k not in ("$defs", "definitions")
+    }
+
+
 def tool_parameters(tool):
     """A tool's inputSchema as function parameters."""
-    schema = tool.get("inputSchema")
-    schema = dict(schema) if isinstance(schema, dict) else {}
+    raw = tool.get("inputSchema")
+    raw = dict(raw) if isinstance(raw, dict) else {}
+    schema = _resolve_refs(raw, raw)
+    schema = schema if isinstance(schema, dict) else {}
     schema.pop("$schema", None)
     schema["type"] = "object"
     if not isinstance(schema.get("properties"), dict):

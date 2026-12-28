@@ -447,6 +447,18 @@ history of every step.
   - `/project stack` — show the current choice and comparison
   - `/project stack choose` — re-run the recommendation wizard
   - `/project stack set NAME [NOTE]` — switch stacks (marks Design and later phases out of date if already started)
+- **Design choice (Phase 3):** After selecting a web/UI stack (skipped automatically for CLI
+  and ML pipeline projects), Loom builds one design brief from the PRD and stack, generates
+  2 variants of the main screen (max 3 via `--variants N`) using Google Stitch when
+  `STITCH_API_KEY` is connected or self-contained HTML mockups as a fallback, and saves each
+  to `loom-project/designs/<id>/`. You pick a direction (with one round of "change this"),
+  Loom generates the secondary screens in that style, writes `loom-project/DESIGN.md`, and
+  passes it directly to Design and Building. On restart, saved variants are reused instead of
+  spending quota again. Commands:
+  - `/project design` — show the chosen design or saved variants
+  - `/project design choose [--variants N]` — open the picker (reusing saved variants)
+  - `/project design redo [--variants N]` — regenerate fresh variants
+  - `/project design select ID` — select a saved variant directly
 - `/project` doesn't work in plan mode, because the agents need to write files. Use
   accept-edits mode (`/permissions accept-edits` or Shift-Tab) to approve the agents'
   edits up front.

@@ -258,6 +258,7 @@ class WebSession:
         checkpoint=None,
         plan=None,
         stack=None,
+        design=None,
     ):
         """Ask the browser a question and wait for its answer: one of the choices' values,
         or free text for a prompt. subject is what it's about, like a command to run,
@@ -280,6 +281,7 @@ class WebSession:
             checkpoint=checkpoint,
             plan=plan,
             stack=stack,
+            design=design,
         )
         value = None
         try:

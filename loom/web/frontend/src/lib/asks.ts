@@ -78,6 +78,11 @@ export function useOtherStack(ask: AskEvent, note: string) {
   answer(ask, text ? `other\n${text}` : "other");
 }
 
+export function changeDesign(ask: AskEvent, feedback: string) {
+  const text = feedback.trim();
+  answer(ask, text ? `change this\n${text}` : "change this");
+}
+
 // Answer the question loom is waiting on with a key press. Returns whether it did.
 export function answerWithKey(key: string): boolean {
   const entry = pendingAsk(useSession.getState().entries);
@@ -147,6 +152,18 @@ export function answerSummary(
     }
     const clean = first.replace(/^\d+\s+/, "");
     return { text: `› selected ${clean}`, ok: true };
+  }
+  if (ask.kind === "design") {
+    const [first, ...rest] = value.split("\n");
+    if (first.startsWith("change")) {
+      const note = rest.join(" ").trim();
+      return {
+        text: note ? `› revising designs: ${note}` : "› revising designs",
+        ok: null,
+      };
+    }
+    const clean = first.replace(/^\d+\s+/, "");
+    return { text: `› selected design ${clean}`, ok: true };
   }
   const choice = ask.choices.find((c) => c.value === value);
   return { text: `› ${choice?.label ?? (value || "(empty)")}`, ok: null };
