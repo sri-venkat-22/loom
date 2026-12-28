@@ -128,6 +128,17 @@ class TestRepo(unittest.TestCase):
             diffs = git_repo.diff_commits(False, "HEAD~1", "HEAD")
             self.assertIn("two", diffs)
 
+    @patch("loom.models.Model.simple_send_with_retries")
+    def test_a_commit_prompt_with_braces_works(self, mock_send):
+        mock_send.return_value = "feat: a change"
+        with GitTemporaryDirectory():
+            prompt = "Write <type>({scope}): <subject>{language_instruction}"
+            repo = GitRepo(InputOutput(), None, None, models=[self.GPT35], commit_prompt=prompt)
+            self.assertEqual(repo.get_commit_message("diff", "context"), "feat: a change")
+            system = mock_send.call_args[0][0][0]["content"]
+            self.assertIn("({scope})", system)
+            self.assertNotIn("{language_instruction}", system)
+
     @unittest.skipIf(platform.system() == "Windows", "The marker program is a shell script")
     def test_diffs_never_run_an_external_diff_program(self):
         # GIT_EXTERNAL_DIFF (from the environment, or a repo's .env) names a program git runs

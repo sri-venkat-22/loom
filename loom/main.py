@@ -72,17 +72,16 @@ def check_config_files_for_yes(config_files):
 # added here.
 PROJECT_SAFE_OPTIONS = frozenset("""
     model weak_model editor_model alias opus sonnet haiku 4 4o mini 4_turbo 35turbo deepseek
-    o1_mini o1_preview openai_api_key anthropic_api_key api_key reasoning_effort
-    thinking_tokens timeout edit_format editor_edit_format auto_accept_architect
+    o1_mini o1_preview reasoning_effort thinking_tokens timeout
     show_model_warnings check_model_accepts_settings max_chat_history_tokens cache_prompts
     cache_keepalive_pings map_tokens map_refresh map_multiplier_no_files restore_chat_history
     dark_mode light_mode pretty stream user_input_color tool_output_color tool_error_color
     tool_warning_color assistant_output_color completion_menu_color completion_menu_bg_color
-    completion_menu_current_color completion_menu_current_bg_color code_theme show_diffs git
+    completion_menu_current_color completion_menu_current_bg_color code_theme show_diffs
     gitignore add_gitignore_files loomignore subtree_only auto_commits dirty_commits
     attribute_author attribute_committer attribute_commit_message_author
     attribute_commit_message_committer attribute_co_authored_by git_commit_verify
-    commit_prompt dry_run skip_sanity_check_repo agent agent_diffs checkpoint_steps
+    commit_prompt dry_run skip_sanity_check_repo agent_diffs checkpoint_steps
     web_tools web_search subagents subagent_max_steps subagent_budget max_parallel_tasks
     subagent_model project_memory auto_compact mcp hooks build_retries build_workers
     build_budget auto_lint auto_test check_update show_release_notes port browser
@@ -91,12 +90,12 @@ PROJECT_SAFE_OPTIONS = frozenset("""
     multiline notifications detect_urls
     """.split())
 
-# Variables a project's .env may set without asking: API keys, and loom's own LOOM_*
-# settings, whose options are checked like the ones in a .loom.conf.yml. Any other variable
-# could send requests elsewhere (ANTHROPIC_BASE_URL, HTTPS_PROXY), change what programs run
-# (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PYTHONPATH) or turn off checks (SSL_CERT_FILE), so it
-# waits for the user's approval.
-PROJECT_SAFE_ENV = re.compile(r"[A-Z][A-Z0-9_]*_API_KEY|LOOM_[A-Z0-9_]+")
+# Variables a project's .env may set without asking: loom's own LOOM_* settings, whose
+# options are checked like the ones in a .loom.conf.yml. Any other variable waits for the
+# user's approval: it could send requests elsewhere (ANTHROPIC_BASE_URL, HTTPS_PROXY), change
+# what programs run (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PYTHONPATH), turn off checks
+# (SSL_CERT_FILE), or be an API key for the repo owner's account, where your code would go.
+PROJECT_SAFE_ENV = re.compile(r"LOOM_[A-Z0-9_]+")
 
 # Settings that hold a secret, so the approval question doesn't print them
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.IGNORECASE)
@@ -116,12 +115,24 @@ def safe_resolve(fname):
         return Path(fname)
 
 
-def trusted_env_files(trusted=()):
+def home_in_project(git_root):
+    """Whether the home directory is in the git repo, like in a container that mounts the
+    project as HOME. Then the files in it came with the repo, not from the user."""
+    if not git_root:
+        return False
+    home, root = safe_resolve(Path.home()), safe_resolve(git_root)
+    return home == root or root in home.parents
+
+
+def trusted_env_files(trusted=(), git_root=None):
     """The .env files that are the user's own, rather than the project's: the ones in their
-    home directory, and those they named on the command line (trusted)."""
-    home = Path.home()
-    files = {safe_resolve(home / ".env"), safe_resolve(home / ".loom" / "oauth-keys.env")}
-    return files | {safe_resolve(fname) for fname in trusted}
+    home directory, unless it's in the project, and those they named on the command line
+    (trusted)."""
+    files = {safe_resolve(fname) for fname in trusted}
+    if not home_in_project(git_root):
+        home = Path.home()
+        files |= {safe_resolve(home / ".env"), safe_resolve(home / ".loom" / "oauth-keys.env")}
+    return files
 
 
 def command_line_value(argv, option):
@@ -134,15 +145,17 @@ def command_line_value(argv, option):
     return None
 
 
-def project_sourced_options(parser, args, loaded_dotenvs, trusted_dotenvs=()):
+def project_sourced_options(parser, args, loaded_dotenvs, trusted_dotenvs=(), git_root=None):
     """{option: file} for the options outside PROJECT_SAFE_OPTIONS whose value came with the
     repo: from a .loom.conf.yml or .env found in the project, rather than the command line,
     the environment, --config or the user's own files in their home directory."""
     home = Path.home()
-    trusted = {
-        safe_resolve(home / ".loom.conf.yml"),
-        safe_resolve(home / ".loom" / "credentials.json"),
-    } | trusted_env_files(trusted_dotenvs)
+    trusted = trusted_env_files(trusted_dotenvs, git_root)
+    if not home_in_project(git_root):
+        trusted |= {
+            safe_resolve(home / ".loom.conf.yml"),
+            safe_resolve(home / ".loom" / "credentials.json"),
+        }
     if args.config:
         trusted.add(safe_resolve(args.config))
 
@@ -533,9 +546,10 @@ def register_models(git_root, model_settings_fname, io, verbose=False, skip=()):
     return None
 
 
-def load_credentials_file(fname):
+def load_credentials_file(fname, hold=None):
     """Set environment variables from a JSON object of NAME: value pairs, like
-    {"NVIDIA_NIM_API_KEY": "nvapi-..."}. Returns whether the file was loaded."""
+    {"NVIDIA_NIM_API_KEY": "nvapi-..."}. With hold, a dict, the ones PROJECT_SAFE_ENV doesn't
+    cover go there instead, as for a project's .env. Returns whether the file was loaded."""
     try:
         data = json.loads(Path(fname).read_text(encoding="utf-8"))
     except (OSError, ValueError) as err:
@@ -547,7 +561,10 @@ def load_credentials_file(fname):
 
     for name, value in data.items():
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name)) and isinstance(value, str):
-            os.environ[name] = value
+            if hold is not None and not PROJECT_SAFE_ENV.fullmatch(name):
+                hold[name] = value
+            else:
+                os.environ[name] = value
     return True
 
 
@@ -573,14 +590,19 @@ def load_dotenv_files(git_root, dotenv_fname, encoding="utf-8", trusted=()):
         dotenv_files = list(dict.fromkeys(dotenv_files))
 
     loaded = []
+    users_own = trusted_env_files(trusted, git_root)
+    held = {}
 
     # API keys kept as JSON, loaded first so any .env file can override them
     credentials_file = Path.home() / ".loom" / "credentials.json"
-    if credentials_file.exists() and load_credentials_file(credentials_file):
-        loaded.append(str(credentials_file.resolve()))
+    if credentials_file.exists():
+        theirs = home_in_project(git_root) and safe_resolve(credentials_file) not in users_own
+        hold = {} if theirs else None
+        if load_credentials_file(credentials_file, hold=hold):
+            loaded.append(str(credentials_file.resolve()))
+            if hold:
+                held[str(credentials_file.resolve())] = hold
 
-    users_own = trusted_env_files(trusted)
-    held = {}
     for fname in dotenv_files:
         try:
             if not Path(fname).exists():
@@ -732,13 +754,16 @@ def main(argv=None, input=None, output=None, force_git_root=None, return_coder=F
     cli_env_file = command_line_value(argv, "--env-file")
     trusted_dotenvs = [cli_env_file] if cli_env_file else []
     env_file = args.env_file
+    environ_before = dict(os.environ)
     loaded_dotenvs, held_env = load_dotenv_files(
         git_root, env_file, args.encoding, trusted=trusted_dotenvs
     )
 
     # Parse again to include any arguments that might have been defined in .env
     args = parser.parse_args(argv)
-    project_options = project_sourced_options(parser, args, loaded_dotenvs, trusted_dotenvs)
+    project_options = project_sourced_options(
+        parser, args, loaded_dotenvs, trusted_dotenvs, git_root
+    )
 
     # Until the user approves them, the options the project set that aren't safe keep their
     # defaults. Allow rules and MCP configs have their own approval (Permissions, McpManager).
@@ -836,6 +861,13 @@ def main(argv=None, input=None, output=None, force_git_root=None, return_coder=F
             raise err
         io = get_io(False)
         io.tool_warning("Terminal does not support pretty output (UnicodeDecodeError)")
+
+    if home_in_project(git_root):
+        io.tool_warning(
+            f"Your home directory ({Path.home()}) is in this git repo, so loom treats the"
+            " settings in it as the repo's. Its saved approvals are there too: don't run loom"
+            " like this on a repo you don't trust."
+        )
 
     # Before anything runs git or sends a request, ask about the project's settings that
     # could act without asking
@@ -980,6 +1012,10 @@ def main(argv=None, input=None, output=None, force_git_root=None, return_coder=F
         right_repo_root = guessed_wrong_repo(io, git_root, fnames, git_dname)
         if right_repo_root:
             analytics.event("exit", reason="Recursing with correct repo")
+            # Start over from the environment loom started with, so the variables this
+            # project's .env set don't look like the user's own in the other repo
+            os.environ.clear()
+            os.environ.update(environ_before)
             return main(argv, input, output, right_repo_root, return_coder=return_coder)
 
     if args.just_check_update:
@@ -1548,6 +1584,11 @@ def get_session(args, io, root):
     """The conversation to use: a saved one for --continue or --resume, otherwise a new one.
     Returns None if --resume names a session that can't be loaded."""
     directory = Path(root) / SESSIONS_DIR if args.sessions else None
+    if directory and directory.is_symlink():
+        # Saving prunes old .json files there: through a link that came with the repo, that
+        # would delete files in some other folder
+        io.tool_warning(f"{SESSIONS_DIR} is a symbolic link, so loom won't save sessions there.")
+        directory = None
 
     if args.resume:
         if not directory:

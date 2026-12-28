@@ -44,6 +44,7 @@ from loom.memory import (
 from loom.phases import (
     PHASES,
     PHASES_BY_KEY,
+    STACK_DOC,
     get_phase,
     next_phase,
     read_test_command,
@@ -84,7 +85,13 @@ MAX_RECALLED = 3
 TEMPLATE_SOURCE = "template"
 
 # The defaults of the options that change how projects run
-DEFAULT_SETTINGS = dict(build_retries=3, build_budget=None, build_workers=3, allow_deploy=False)
+DEFAULT_SETTINGS = dict(
+    build_retries=3,
+    build_budget=None,
+    build_workers=3,
+    allow_deploy=False,
+    stack_advisor=True,
+)
 # A work plan may have this many packages per builder
 PACKAGES_PER_WORKER = 3
 MAX_WORKERS = 16
@@ -780,6 +787,12 @@ class Orchestrator:
                 parts.append(f"{title}\n\n{text}")
                 inline.append(source.document)
 
+        if phase.key in ("design", "building", "launch"):
+            stack_text = self.stack_doc_text()
+            if stack_text:
+                parts.append(f"# The tech stack decision ({STACK_DOC})\n\n{stack_text}")
+                inline.append(STACK_DOC)
+
         feedback = data.get("feedback")
         decisions = self.decisions_context()
         if decisions:
@@ -1143,7 +1156,266 @@ class Orchestrator:
         if phase.key == "testing":
             state.data["fix_rounds"] = 0
         state.save()
+        if phase.key == "planning" and not state.data.get("stack"):
+            if self.settings.get("stack_advisor", True):
+                if state.template_info:
+                    self._record_template_stack(state.template_info["name"])
+                elif not self.choose_stack():
+                    return False
         return True
+
+    # Tech stack recommendation (loom/stack_advisor.py)
+
+    def stack_doc_text(self):
+        """Contents of loom-project/2a-tech-stack.md, or '' if missing."""
+        path = self.root / STACK_DOC
+        try:
+            text = read_project_file(self.root, path)
+        except OSError:
+            return ""
+        return (text or "").strip()
+
+    def _record_template_stack(self, template_name):
+        """Record an already-selected --template as the stack choice without re-prompting."""
+        from loom.stack_advisor import (
+            fallback_ranking,
+            get_stack,
+            load_catalog,
+            render_stack_doc,
+            write_stack_doc,
+        )
+
+        entry = get_stack(template_name, catalog=load_catalog(root=self.root), root=self.root)
+        selected = entry["name"] if entry else template_name
+        ranking = fallback_ranking([entry] if entry else [], {})
+        content = render_stack_doc(selected, template_name, ranking, {}, [])
+        write_stack_doc(self.root, content)
+        self.state.data["stack"] = dict(
+            name=selected,
+            template=template_name,
+            document=STACK_DOC,
+            updated=now(),
+        )
+        self.state.save()
+        self.decide(
+            PHASES_BY_KEY["planning"],
+            "decision",
+            f"Selected tech stack '{selected}' (template: {template_name})",
+            source=TEMPLATE_SOURCE,
+        )
+
+    def _apply_stack_choice(self, selected, template_name, content, reason="", note=""):
+        """Persist the chosen stack, update template, and mark Design+ stale on change."""
+        from loom.project_templates import TemplateError, load_template
+        from loom.stack_advisor import OTHER_STACK, OTHER_WARNING, write_stack_doc
+
+        state = self.state
+        previous = (state.data.get("stack") or {}).get("name")
+        write_stack_doc(self.root, content)
+        if selected == OTHER_STACK or template_name is None:
+            self.io.tool_warning(
+                OTHER_WARNING
+                if selected == OTHER_STACK
+                else (
+                    f"Note: '{selected}' has no tested Loom template; Design and Building"
+                    " will scaffold it from scratch."
+                )
+            )
+
+        # Update template when it changed and no skeleton has been copied yet
+        old_info = state.template_info or {}
+        if template_name and not old_info.get("skeleton"):
+            try:
+                tmpl = load_template(self.root, template_name)
+                state.data["template"] = dict(name=tmpl.name, source=tmpl.source, hash=tmpl.hash())
+                self.loaded_template = tmpl
+            except TemplateError as err:
+                self.io.tool_warning(str(err))
+        elif template_name is None and not old_info.get("skeleton"):
+            state.data.pop("template", None)
+            self.loaded_template = False
+
+        state.data["stack"] = dict(
+            name=selected,
+            template=template_name,
+            document=STACK_DOC,
+            updated=now(),
+        )
+
+        changed = previous is not None and previous != selected
+        if changed:
+            design_status = state.status("design")
+            later_started = any(
+                state.status(p.key) != "pending"
+                for p in PHASES[PHASES_BY_KEY["design"].number - 1 :]
+            )
+            if design_status != "pending" or later_started:
+                feedback = (
+                    f"The tech stack changed from '{previous}' to '{selected}'."
+                    f" Update the document to follow {STACK_DOC}."
+                )
+                state.back("design", feedback)
+                state.phase_data("design")["stale"] = True
+                self.io.tool_warning(
+                    f"Stack changed from {previous} to {selected}; Design and later phases"
+                    " are now marked out of date."
+                )
+
+        state.save()
+        msg = f"Selected tech stack '{selected}' (template: {template_name or 'none'})"
+        if note:
+            msg += f" — {note}"
+        self.decide(
+            PHASES_BY_KEY["planning"],
+            "decision",
+            msg,
+            reason=reason,
+            source=self.checkpoint_source(),
+        )
+        self.io.tool_output(f"Saved tech stack choice ({selected}) to {STACK_DOC}.")
+        return selected
+
+    def show_stack(self):
+        """Show the current tech stack decision, or explain how to choose one."""
+        info = self.state.data.get("stack") if self.state else None
+        if not info:
+            self.io.tool_output(
+                "No tech stack chosen yet. Run /project stack choose (or /project run after"
+                " Planning)."
+            )
+            return
+        self.io.tool_output(
+            f"Tech stack: {info['name']} (template: {info.get('template') or 'none'})"
+            f" · {info.get('document', STACK_DOC)}"
+        )
+        text = self.stack_doc_text()
+        if text:
+            self.io.tool_output()
+            self.io.tool_output(text)
+
+    def set_stack(self, name, note=""):
+        """Directly select or change the tech stack (any preset or custom slug)."""
+        from loom.stack_advisor import (
+            OTHER_STACK,
+            StackAdvisorError,
+            fallback_ranking,
+            get_stack,
+            load_catalog,
+            normalize_slug,
+            render_stack_doc,
+        )
+
+        raw = name.strip()
+        if not raw:
+            raise TransitionError("Name a tech stack: /project stack set NAME [NOTE]")
+        catalog = load_catalog(root=self.root)
+        slug = normalize_slug(raw) or OTHER_STACK
+        if raw.lower() == OTHER_STACK:
+            selected = OTHER_STACK
+            template_name = None
+            tested = False
+            ranking = dict(
+                recommendation=OTHER_STACK,
+                reason="Custom stack chosen by the user.",
+                options=[],
+            )
+        else:
+            entry = get_stack(raw, catalog=catalog, root=self.root) or get_stack(
+                slug, catalog=catalog, root=self.root
+            )
+            if entry:
+                selected = entry["name"]
+                template_name = entry["template"]
+                tested = bool(template_name)
+                ranking = fallback_ranking([entry], {})
+            else:
+                # Allow any custom stack name cleanly (no longer restricted to presets)
+                selected = slug
+                template_name = None
+                tested = False
+                note = note or raw
+                ranking = dict(
+                    recommendation=selected,
+                    reason="Custom stack chosen by the user (outside preset catalog).",
+                    options=[],
+                )
+        try:
+            content = render_stack_doc(
+                selected, template_name, ranking, {}, [], note=note, tested=tested
+            )
+        except StackAdvisorError as err:
+            raise TransitionError(str(err))
+        return self._apply_stack_choice(selected, template_name, content, reason=note, note=note)
+
+    def choose_stack(self, call_model=None, use_model=True):
+        """Run the Phase 2 tech stack recommendation checkpoint. Returns True if chosen."""
+        from loom.stack_advisor import (
+            OTHER_STACK,
+            StackAdvisorError,
+            ask_stack_choice,
+            fallback_ranking,
+            filter_stacks,
+            gather_requirements,
+            get_stack,
+            load_catalog,
+            rank_with_model,
+            render_stack_doc,
+            widen_candidates,
+        )
+
+        try:
+            catalog = load_catalog(root=self.root)
+            prd = self.document_text(PHASES_BY_KEY["planning"])
+            requirements = gather_requirements(self.io, prd)
+            candidates, dropped = filter_stacks(catalog, requirements)
+            if not candidates:
+                self.io.tool_warning(
+                    "No catalog stack matched all requirements; showing all free stacks instead."
+                )
+                candidates, dropped = filter_stacks(catalog, {}, allow_card=False)
+            elif len(candidates) < 2:
+                candidates, dropped = widen_candidates(
+                    catalog, candidates, dropped, requirements, min_count=2
+                )
+                if len(candidates) >= 2:
+                    self.io.tool_output(
+                        "Added compatible free alternative(s) so you can compare 2-3 stacks."
+                    )
+            if use_model:
+                ranking = rank_with_model(
+                    self.coder,
+                    self.state.idea,
+                    prd,
+                    candidates,
+                    requirements,
+                    call_model=call_model,
+                )
+            else:
+                ranking = fallback_ranking(candidates, requirements)
+            selected = ask_stack_choice(self.io, ranking, dropped)
+            note = ""
+            tested = False
+            if selected == OTHER_STACK:
+                template_name = None
+                note = (getattr(self.io, "stack_note", "") or "").strip()
+                if note:
+                    self.io.stack_note = ""
+                elif self.io.yes is None:
+                    note = self.io.prompt_ask("Describe your custom stack (optional):", default="")
+            else:
+                entry = get_stack(selected, catalog=catalog, root=self.root)
+                template_name = entry["template"] if entry else None
+                tested = bool(template_name)
+            content = render_stack_doc(
+                selected, template_name, ranking, requirements, dropped, note=note, tested=tested
+            )
+            self._apply_stack_choice(
+                selected, template_name, content, reason=ranking["reason"], note=note
+            )
+            return True
+        except StackAdvisorError as err:
+            self.io.tool_error(str(err))
+            return False
 
     def show_review(self, phase, text, verdict):
         lines = len(text.splitlines())

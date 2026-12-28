@@ -172,8 +172,10 @@ thinking while they use tools.
 
 ## Permissions
 
-Reading and searching inside the project never asks. Edits and shell commands ask first,
-showing the diff or the command:
+Reading and searching inside the project never asks, except for files that hold secrets
+(`.env` and `.env.*`, `*.pem`, `*.key`, `id_rsa*` and other SSH keys, `.netrc`, `.npmrc`,
+`.pypirc`, `.git-credentials`): reading one asks in every mode but bypass, and `grep` over
+a folder skips them. Edits and shell commands ask first, showing the diff or the command:
 
 ```
 Run this command? (Y)es/(N)o/(A)lways: always allow this command/(B)ypass permissions: stop asking for the rest of this session [Yes]:
@@ -228,7 +230,8 @@ allow:
   allows every command.
 - `edit(GLOB)` matches files relative to the project root: `*` stays within a
   directory, `**` crosses directories. `edit` alone allows every edit.
-- `read(GLOB)` allows reading matching files outside the project.
+- `read(GLOB)` allows reading matching files outside the project, or secret files in it,
+  like `read(.env.example)`.
 - `mcp(SERVER)` allows every tool of an [MCP server](mcp.md), and
   `mcp(SERVER__TOOL)` one tool (with `*` wildcards).
 - `web_fetch(domain:HOST)` allows fetching pages from a host, and

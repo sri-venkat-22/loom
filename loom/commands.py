@@ -33,6 +33,7 @@ PROJECT_SUBCOMMANDS = (
     "new",
     "run",
     "status",
+    "stack",
     "approve",
     "edit",
     "reject",
@@ -405,7 +406,8 @@ class Commands:
         if edit_format == "code":
             edit_format = self.coder.main_model.edit_format
         if edit_format and edit_format != self.coder.edit_format:
-            return self._generic_chat_command(prompt, edit_format)
+            # Sent as a message: a leading ! or / in it isn't the user typing a command
+            return self._generic_chat_command(prompt, edit_format, preproc=False)
         return prompt
 
     # any method called cmd_xxx becomes a command automatically.
@@ -958,7 +960,8 @@ class Commands:
         # A UI that shows output itself (the web UI) gets the plain diff to show
         shows_output = bool(self.io.command_output)
         if self.coder.pretty and not shows_output:
-            run_cmd(f"git diff {commit_before_message}")
+            # --no-ext-diff: never run a GIT_EXTERNAL_DIFF program, as in GitRepo's diffs
+            run_cmd(f"git diff --no-ext-diff {commit_before_message}", cwd=self.coder.root)
             return
 
         diff = self.coder.repo.diff_commits(
@@ -1735,7 +1738,7 @@ class Commands:
         return list(PROJECT_SUBCOMMANDS) + [phase.key for phase in PHASES]
 
     def cmd_project(self, args):
-        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset"  # noqa
+        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset"  # noqa
         from loom.deploy import DeployError
         from loom.orchestrator import Orchestrator, TransitionError
 
@@ -1770,6 +1773,23 @@ class Commands:
         try:
             if sub == "status":
                 orchestrator.show_status()
+            elif sub == "stack":
+                parts = rest.split(maxsplit=2)
+                action = parts[0].lower() if parts else "show"
+                if action in ("show", "view"):
+                    orchestrator.show_stack()
+                elif action in ("choose", "recommend"):
+                    orchestrator.choose_stack()
+                elif action == "set":
+                    if len(parts) < 2:
+                        self.io.tool_error("Name a stack: /project stack set NAME [NOTE]")
+                        return
+                    note = parts[2].strip() if len(parts) > 2 else ""
+                    orchestrator.set_stack(parts[1], note=note)
+                else:
+                    self.io.tool_error(
+                        f"Unknown stack action {action!r}. Use: /project stack [choose|set NAME]"
+                    )
             elif sub == "run":
                 orchestrator.run()
             elif sub == "approve":
@@ -1950,7 +1970,7 @@ class Commands:
             msg = f"{msg} {extra}"
         return self.cmd_code(msg)
 
-    def _generic_chat_command(self, args, edit_format, placeholder=None):
+    def _generic_chat_command(self, args, edit_format, placeholder=None, preproc=True):
         if not args.strip():
             # Switch to the corresponding chat mode if no args provided
             return self.cmd_chat_mode(edit_format)
@@ -1965,7 +1985,10 @@ class Commands:
         )
 
         user_msg = args
-        coder.run(user_msg)
+        if preproc:
+            coder.run(user_msg)
+        else:
+            coder.run(user_msg, preproc=False)
 
         # Use the provided placeholder if any
         raise SwitchCoder(

@@ -1,4 +1,5 @@
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,6 +79,57 @@ class TestCoder(unittest.TestCase):
             self.assertNotIn("new.txt", str(coder.abs_fnames))
 
             self.assertFalse(coder.need_commit_before_edits)
+
+    @unittest.skipIf(os.name == "nt", "Needs symlinks")
+    def test_edits_to_protected_files_or_outside_the_project_need_an_explicit_yes(self):
+        with GitTemporaryDirectory() as tmp:
+            outside = Path(tmp).parent / (Path(tmp).name + "-outside")
+            self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+            outside.mkdir()
+            (outside / "rc").write_text("original\n")
+            repo = git.Repo()
+            Path("app.py").write_text("x = 1\n")
+            os.symlink(outside / "rc", "notes.txt")
+            repo.git.add("app.py", "notes.txt")
+            repo.git.commit("-m", "init")
+
+            # --yes-always answers the usual questions, but not these
+            io = InputOutput(yes=True)
+            coder = Coder.create(self.GPT35, None, io)
+            self.assertTrue(coder.allowed_to_edit("app.py"))
+            self.assertTrue(coder.allowed_to_edit("new.py"))
+            for path in [".git/config", ".loom.conf.yml", ".env", "notes.txt", "../x.sh"]:
+                self.assertFalse(coder.allowed_to_edit(path), path)
+            self.assertFalse((Path(tmp).parent / "x.sh").exists())
+
+            # Asked, the question names the real target and needs a yes
+            io = MagicMock()
+            io.confirm_ask = MagicMock(return_value=False)
+            coder = Coder.create(self.GPT35, None, io)
+            self.assertFalse(coder.allowed_to_edit("notes.txt"))
+            kwargs = io.confirm_ask.call_args.kwargs
+            self.assertTrue(kwargs["explicit_yes_required"])
+            self.assertIn(str(outside / "rc"), kwargs["subject"])
+
+    @unittest.skipIf(os.name == "nt", "Needs symlinks")
+    def test_mentions_of_symlinks_out_of_the_project_are_not_offered(self):
+        with GitTemporaryDirectory() as tmp:
+            outside = Path(tmp).parent / (Path(tmp).name + "-secret")
+            self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+            outside.mkdir()
+            (outside / "id_rsa").write_text("PRIVATE\n")
+            repo = git.Repo()
+            Path("readme.txt").write_text("hi\n")
+            os.symlink(outside / "id_rsa", "deploy_notes.txt")
+            repo.git.add("readme.txt", "deploy_notes.txt")
+            repo.git.commit("-m", "init")
+
+            io = MagicMock()
+            io.confirm_ask = MagicMock(return_value=True)
+            coder = Coder.create(self.GPT35, None, io)
+            coder.check_for_file_mentions("See deploy_notes.txt and readme.txt")
+
+            self.assertEqual(coder.abs_fnames, {str(Path(coder.root) / "readme.txt")})
 
     def test_allowed_to_edit_dirty(self):
         with GitTemporaryDirectory():

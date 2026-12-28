@@ -436,6 +436,17 @@ history of every step.
 
 ## Tips
 
+- **Tech stack recommendation (Phase 2):** Between Planning and Design, Loom checks the PRD,
+  asks any remaining questions from five (app type, expected users, languages, server-side
+  persistence, priority), filters `loom/stacks.yml` in code (dropping stacks that require a
+  credit card or violate a stated requirement), and presents 2–3 ranked options plus `other`
+  (with a warning that it has no tested template or deploy path). The choice is saved to
+  `loom-project/2a-tech-stack.md`, recorded in project memory, and automatically passed to
+  Design and Building along with the matching template (`static-react`, `fastapi-react`,
+  `python-cli`, or `ml-pipeline`). View or change it anytime with:
+  - `/project stack` — show the current choice and comparison
+  - `/project stack choose` — re-run the recommendation wizard
+  - `/project stack set NAME [NOTE]` — switch stacks (marks Design and later phases out of date if already started)
 - `/project` doesn't work in plan mode, because the agents need to write files. Use
   accept-edits mode (`/permissions accept-edits` or Shift-Tab) to approve the agents'
   edits up front.

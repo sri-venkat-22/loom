@@ -117,6 +117,12 @@ click the document's name to open it in the side pane:
   tests or a NO-GO.
 - **Abort** (Esc) stops the run; `/project run` picks it up again.
 
+Between Planning and Design, the **Tech Stack Comparison** card shows 2–3 filtered stacks
+with pros, cons, best fit, free-tier hosting limits, the recommended option and its reason,
+any filtered-out stacks, and **Other (custom)** with an untested-stack warning. Click a
+**Select** button (or press `1`, `2`, `3`, or `o`) to save the choice to
+`loom-project/2a-tech-stack.md`.
+
 When [parallel builders](project.md#parallel-builders) build the work packages, the chat
 shows each builder's work in a lane of its own, side by side, with its package's name and
 a dot that blinks while it works. Their questions show in the conversation itself,

@@ -38,7 +38,7 @@ from loom.io import ConfirmGroup, InputOutput
 from loom.linter import Linter
 from loom.llm import litellm
 from loom.models import RETRY_TIMEOUT
-from loom.permissions import Permissions
+from loom.permissions import Permissions, is_protected
 from loom.reasoning_tags import (
     REASONING_TAG,
     format_reasoning_content,
@@ -54,6 +54,8 @@ from loom.waiting import WaitingSpinner
 
 from ..dump import dump  # noqa: F401
 from .chat_chunks import ChatChunks
+
+OUTSIDE_THE_PROJECT = "a file outside the project"
 
 
 class UnknownEditFormat(ValueError):
@@ -2018,6 +2020,15 @@ class Coder:
         mentioned_rel_fnames = self.get_file_mentions(content)
 
         new_mentions = mentioned_rel_fnames - self.ignore_mentions
+        # Not a tracked symlink that leads out of the project, whose target's contents would
+        # go to the model under an innocent name
+        root = Path(self.root).resolve()
+        new_mentions = {
+            fname
+            for fname in new_mentions
+            if root == Path(self.abs_root_path(fname))
+            or root in Path(self.abs_root_path(fname)).parents
+        }
 
         if not new_mentions:
             return
@@ -2611,8 +2622,22 @@ class Coder:
             self.io.tool_warning(f"Skipping edits to {path} that matches gitignore spec.")
             return
 
+        # Like the agent's edits, protected files and files outside the project (symlinks
+        # followed) need an explicit yes, which --yes-always doesn't give
+        risk = self.edit_risk(path, full_path)
+        if risk:
+            subject = path
+            if str(Path(self.root).resolve() / path) != full_path:
+                subject = f"{path} -> {full_path}"
+            if not self.io.confirm_ask(
+                f"Edit {risk}?", subject=subject, default="n", explicit_yes_required=True
+            ):
+                self.io.tool_output(f"Skipping edits to {path}")
+                return
+        need_to_add = need_to_add and risk != OUTSIDE_THE_PROJECT
+
         if not Path(full_path).exists():
-            if not self.io.confirm_ask("Create new file?", subject=path):
+            if not risk and not self.io.confirm_ask("Create new file?", subject=path):
                 self.io.tool_output(f"Skipping edits to {path}")
                 return
 
@@ -2631,7 +2656,7 @@ class Coder:
             self.check_added_files()
             return True
 
-        if not self.io.confirm_ask(
+        if not risk and not self.io.confirm_ask(
             "Allow edits to file that has not been added to the chat?",
             subject=path,
         ):
@@ -2646,6 +2671,18 @@ class Coder:
         self.check_for_dirty_commit(path)
 
         return True
+
+    def edit_risk(self, path, full_path):
+        """Why an edit to path (full_path, with symlinks followed) needs an explicit yes: it
+        leads out of the project, or it's a protected file (git internals, loom's config,
+        .env), as for the agent's edits. None if neither."""
+        try:
+            rel = Path(full_path).relative_to(Path(self.root).resolve())
+        except ValueError:
+            return OUTSIDE_THE_PROJECT
+        if is_protected(path) or is_protected(rel):
+            return "a protected file"
+        return None
 
     warning_given = False
 

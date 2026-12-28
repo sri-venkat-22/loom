@@ -100,11 +100,16 @@ class WebPrompt:
             tool_id=self.io.tool_id,
             checkpoint=ask.get("checkpoint"),
             plan=ask.get("plan"),
+            stack=ask.get("stack"),
         )
         if ask["kind"] == "plan" and value:
             # "keep planning" can carry the user's feedback on the lines after it
             value, _, feedback = value.partition("\n")
             self.io.plan_feedback = feedback.strip()
+        if ask["kind"] == "stack" and value:
+            # "other" can carry the user's custom stack note on the lines after it
+            value, _, note = value.partition("\n")
+            self.io.stack_note = note.strip()
         return value
 
 
@@ -176,13 +181,15 @@ def line_style(style):
 
 class WebIO(InputOutput):
     def __init__(self, *args, session=None, **kwargs):
-        # No prompt_toolkit: the terminal isn't where loom reads from
-        kwargs["fancy_input"] = False
-        super().__init__(*args, **kwargs)
+        # Set before super().__init__: InputOutput.__init__ calls tool_output (e.g. under
+        # TERM=dumb), which checks self.pending_ask and emits on self.web
         self.web = session or WebSession()
         self.web_prompt = WebPrompt(self)
         # What the question being asked is, for the browser to show it with buttons
         self.pending_ask = None
+        # No prompt_toolkit: the terminal isn't where loom reads from
+        kwargs["fancy_input"] = False
+        super().__init__(*args, **kwargs)
         # The tool call being shown, whose results and diffs go on its card
         self.tool_id = None
         self.tool_failed = False
@@ -207,6 +214,8 @@ class WebIO(InputOutput):
         self.tool_closed = False
         # What the user wrote on the plan card with "keep planning"
         self.plan_feedback = ""
+        # What the user wrote on the stack card with "Other (custom)"
+        self.stack_note = ""
         # The coder whose checkpoints the rewind buttons show, and the turn each
         # checkpoint was taken in
         self.rewind_coder = None
@@ -571,16 +580,20 @@ class WebIO(InputOutput):
         no_choice=None,
         checkpoint=None,
         plan=None,
+        stack=None,
     ):
         # The answer is the choice without the parentheses that mark its key
         labels = [(choice, choice.capitalize()) for choice in choice_keys(choices)]
-        kind = "checkpoint" if checkpoint else "plan" if plan else "choice"
+        kind = "checkpoint" if checkpoint else "plan" if plan else "stack" if stack else "choice"
         if plan:
             plan = dict(plan, text=sanitize_for_display(plan["text"]))
             self.plan_feedback = ""
+        if stack:
+            self.stack_note = ""
         with self.asking(kind, question, labels, default or labels[0][0]):
             self.pending_ask["checkpoint"] = checkpoint
             self.pending_ask["plan"] = plan
+            self.pending_ask["stack"] = stack
             if checkpoint and self.project_watcher:
                 # The phase is waiting for review now
                 self.project_watcher.refresh()
@@ -592,6 +605,7 @@ class WebIO(InputOutput):
                 no_choice=no_choice,
                 checkpoint=checkpoint,
                 plan=plan,
+                stack=stack,
             )
 
     def plan_feedback_ask(self):

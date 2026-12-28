@@ -144,6 +144,8 @@ class Linter:
             f"--select={fatal}",
             "--show-source",
             "--isolated",
+            # So a file named like an option, --output-file=x.py, is linted, not obeyed
+            "--",
             rel_fname,
         ]
 

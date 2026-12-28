@@ -16,6 +16,9 @@ export function choiceForKey(ask: AskEvent, key: string): Choice | undefined {
   if (ask.kind === "plan") {
     return planActions(ask).find((action) => action.key === lower)?.choice;
   }
+  if (ask.kind === "stack") {
+    return ask.choices.find((choice) => choice.value.toLowerCase().startsWith(lower));
+  }
   return ask.choices.find((choice) => choice.value.toLowerCase().startsWith(lower));
 }
 
@@ -68,6 +71,11 @@ export function planActions(ask: AskEvent): CheckpointAction[] {
 export function keepPlanning(ask: AskEvent, feedback: string) {
   const text = feedback.trim();
   answer(ask, text ? `${KEEP_PLANNING}\n${text}` : KEEP_PLANNING);
+}
+
+export function useOtherStack(ask: AskEvent, note: string) {
+  const text = note.trim();
+  answer(ask, text ? `other\n${text}` : "other");
 }
 
 // Answer the question loom is waiting on with a key press. Returns whether it did.
@@ -125,6 +133,20 @@ export function answerSummary(
     };
     const ok = first.startsWith("approve") || first.startsWith("yes");
     return { text: `› ${done[first] ?? first}`, ok: ok ? true : null };
+  }
+  if (ask.kind === "stack") {
+    const [first, ...rest] = value.split("\n");
+    if (first === "other") {
+      const note = rest.join(" ").trim();
+      return {
+        text: note
+          ? `› other: ${note} (custom stack, untested)`
+          : "› other (custom stack, untested)",
+        ok: null,
+      };
+    }
+    const clean = first.replace(/^\d+\s+/, "");
+    return { text: `› selected ${clean}`, ok: true };
   }
   const choice = ask.choices.find((c) => c.value === value);
   return { text: `› ${choice?.label ?? (value || "(empty)")}`, ok: null };

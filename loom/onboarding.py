@@ -212,6 +212,20 @@ def exchange_code_for_key(code, code_verifier, io):
 
 
 # Function to start the OAuth flow
+def save_oauth_key(name, key):
+    """Add NAME="key" to ~/.loom/oauth-keys.env, which loom loads at startup, readable only
+    by the user. Returns the file's path."""
+    config_dir = os.path.expanduser("~/.loom")
+    os.makedirs(config_dir, exist_ok=True)
+    key_file = os.path.join(config_dir, "oauth-keys.env")
+    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(f'{name}="{key}"\n')
+    # An older loom created it readable by everyone
+    os.chmod(key_file, 0o600)
+    return key_file
+
+
 def start_openrouter_oauth_flow(io, analytics):
     """Initiates the OpenRouter OAuth PKCE flow using a local server."""
 
@@ -361,11 +375,7 @@ def start_openrouter_oauth_flow(io, analytics):
 
         # Save the key to the oauth-keys.env file
         try:
-            config_dir = os.path.expanduser("~/.loom")
-            os.makedirs(config_dir, exist_ok=True)
-            key_file = os.path.join(config_dir, "oauth-keys.env")
-            with open(key_file, "a", encoding="utf-8") as f:
-                f.write(f'OPENROUTER_API_KEY="{api_key}"\n')
+            save_oauth_key("OPENROUTER_API_KEY", api_key)
 
             io.tool_warning("Loom will load the OpenRouter key automatically in future sessions.")
             io.tool_output()

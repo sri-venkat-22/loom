@@ -234,7 +234,34 @@ class Checkpoints:
             self.with_index(
                 index, "rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", *LOOM_FILES
             )
+        self.drop_ignored(index)
         return self.with_index(index, "write-tree").strip()
+
+    def drop_ignored(self, index):
+        """Take out of loom's index the files .gitignore ignores that the user's index
+        doesn't track. git keeps updating files an index holds whatever .gitignore says, so
+        a file added while .gitignore didn't ignore it (the agent had changed .gitignore)
+        would otherwise stay in every later snapshot, and a restore would overwrite it."""
+        held = self.with_index(
+            index, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard"
+        )
+        held = [path for path in held.split("\0") if path]
+        if not held:
+            return
+        tracked = set(self.git.ls_files("-z").split("\0"))
+        stale = [path for path in held if path not in tracked]
+        if stale:
+            self.with_index(
+                index,
+                "--literal-pathspecs",
+                "rm",
+                "--cached",
+                "-q",
+                "--ignore-unmatch",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+                istream=self.paths_input(stale),
+            )
 
     def ref(self, session_id):
         return REF_PREFIX + session_id
@@ -419,8 +446,16 @@ class Checkpoints:
             if not checkpoint.get("tree"):
                 raise CheckpointError("this checkpoint has no snapshot of the files")
             changes = self.diff_trees(self.write_tree(index_name), checkpoint["tree"])
-            # Files .gitignore ignores now, like ones a pattern added since covers, stay
+            # Files .gitignore ignores now, like ones a pattern added since covers, stay. So
+            # do files the checkpoint's .gitignore files ignore: if the agent changed or
+            # deleted a .gitignore since, they only look created, and deleting them would
+            # lose files that are in no snapshot
             ignored = set(self.ignored(changes.paths))
+            ignored.update(
+                self.ignored_at(
+                    checkpoint["tree"], [path for path in changes.created if path not in ignored]
+                )
+            )
             if ignored:
                 changes = Changes(
                     *(
@@ -469,8 +504,10 @@ class Checkpoints:
 
     def safe_path(self, rel):
         """The absolute path of a file a restore may write or delete, or None: inside the
-        project, not in .git and not in loom's own files."""
-        path = (self.root / rel).resolve()
+        project, not in .git and not in loom's own files. Only the folders are resolved: a
+        symlink in the project is restored or deleted as the link, never as what it points
+        to, or restoring a link that now points at a folder would delete that folder."""
+        path = (self.root / rel).parent.resolve() / Path(rel).name
         try:
             parts = path.relative_to(self.root).parts
         except ValueError:
@@ -542,6 +579,51 @@ class Checkpoints:
         except Exception:
             return []
         return [path for path in out.split("\0") if path]
+
+    def ignored_at(self, tree, paths):
+        """Which of paths the .gitignore files in tree, a checkpoint's, ignore."""
+        if not paths:
+            return []
+        import subprocess
+        import tempfile
+
+        try:
+            ignore_files = {
+                rel: blob
+                for rel, (_mode, blob) in self.tree_files(tree).items()
+                if rel == ".gitignore" or rel.endswith("/.gitignore")
+            }
+        except Exception:
+            return []
+        if not ignore_files:
+            return []
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                for rel, blob in ignore_files.items():
+                    target = Path(tmp) / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(
+                        self.git.execute(["git", "cat-file", "blob", blob], stdout_as_string=False)
+                    )
+                # The checkpoint's .gitignore files in a folder of their own, with this
+                # repo's info/exclude and core.excludesFile
+                out = subprocess.run(
+                    [
+                        "git",
+                        f"--git-dir={self.git_dir()}",
+                        f"--work-tree={tmp}",
+                        "check-ignore",
+                        "--no-index",
+                        "-z",
+                        "--stdin",
+                    ],
+                    cwd=tmp,
+                    input="\0".join(paths).encode("utf-8") + b"\0",
+                    capture_output=True,
+                ).stdout
+            except Exception:
+                return []
+        return [path for path in out.decode("utf-8", "replace").split("\0") if path]
 
     def remove_empty_parents(self, path):
         """Remove the folders path was in that are empty now, up to the project's root."""

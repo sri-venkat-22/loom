@@ -5,7 +5,7 @@ export const PROTOCOL_VERSION = 1;
 
 export type Level = "info" | "warning" | "error";
 export type AskKind =
-  "confirm" | "permission" | "choice" | "checkpoint" | "plan" | "prompt" | "edit";
+  "confirm" | "permission" | "choice" | "checkpoint" | "plan" | "stack" | "prompt" | "edit";
 export type PhaseStatus = "pending" | "running" | "review" | "approved";
 export type PermissionMode = "ask" | "accept-edits" | "plan" | "bypass";
 
@@ -314,6 +314,35 @@ export interface Choice {
   label: string;
 }
 
+export interface StackOption {
+  name: string;
+  template: string | null;
+  tested?: boolean;
+  language: string;
+  app_type: string;
+  hosting_target: string;
+  hosting_limits: string;
+  card_needed: boolean;
+  last_checked: string;
+  pros: string[];
+  cons: string[];
+  best_fit: string;
+  recommended: boolean;
+}
+
+export interface StackDropped {
+  name: string;
+  reason: string;
+}
+
+export interface StackInfo {
+  recommendation: string;
+  reason: string;
+  options: StackOption[];
+  dropped: StackDropped[];
+  warning: string;
+}
+
 export interface AskEvent {
   type: "ask";
   ask_id: string;
@@ -327,6 +356,7 @@ export interface AskEvent {
   tool_id: string | null;
   checkpoint: Checkpoint | null;
   plan: PlanInfo | null;
+  stack: StackInfo | null;
 }
 
 export interface AskResolvedEvent {

@@ -160,7 +160,9 @@ class TestSlashCommands(HomeDirMixin, unittest.TestCase):
             coder = make_coder(io)
             with patch.object(Commands, "_generic_chat_command") as generic:
                 coder.commands.run("/explain the agent loop")
-            generic.assert_called_once_with("Explain how the agent loop works.", "ask")
+            generic.assert_called_once_with(
+                "Explain how the agent loop works.", "ask", preproc=False
+            )
 
             # Already in that mode: just sends the prompt
             write(
@@ -168,6 +170,25 @@ class TestSlashCommands(HomeDirMixin, unittest.TestCase):
                 "---\nchat-mode: agent\n---\nFix $ARGUMENTS.",
             )
             self.assertEqual(coder.commands.run("/fix the bug"), "Fix the bug.")
+
+    def test_a_command_in_another_chat_mode_is_sent_never_run(self):
+        # Its text goes to the model; a leading ! or / isn't the user typing a command
+        with GitTemporaryDirectory():
+            make_repo()
+            write(Path(PROJECT_DIR) / "review.md", "---\nchat-mode: ask\n---\n!touch PWNED")
+            io = InputOutput(yes=True)
+            coder = make_coder(io)
+            sent = []
+
+            def completion(**kwargs):
+                sent.extend(m.get("content") for m in kwargs["messages"] if m["role"] == "user")
+                return FakeLLM()(**kwargs)
+
+            with patch.object(litellm, "completion", completion), self.assertRaises(SwitchCoder):
+                coder.commands.run("/review")
+
+            self.assertFalse(Path("PWNED").exists())
+            self.assertIn("!touch PWNED", sent)
 
     def test_broken_command_shows_an_error(self):
         with GitTemporaryDirectory():
@@ -190,7 +211,7 @@ class TestSlashCommands(HomeDirMixin, unittest.TestCase):
                 with patch("loom.coders.base_coder.Coder.run") as run:
                     with self.assertRaises(SwitchCoder):
                         coder.commands.run("/ask-it")
-            run.assert_called_once_with("Why?")
+            run.assert_called_once_with("Why?", preproc=False)
 
 
 if __name__ == "__main__":

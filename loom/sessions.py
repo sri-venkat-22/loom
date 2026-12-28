@@ -10,15 +10,45 @@ to, so it survives switching chat modes.
 
 import json
 import os
+import re
 import secrets
 import shutil
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 SESSIONS_DIR = ".loom.sessions"
 FORMAT_VERSION = 1
 # Older sessions are deleted when a new one is saved
 MAX_SESSIONS = 100
+
+
+# Checkpoint ids, as new_checkpoint_id in loom/checkpoints.py makes them. Each names a
+# folder that pruning deletes, so a saved session's ids must look like this.
+CHECKPOINT_ID_RE = re.compile(r"\d{8}-\d{6}-[0-9a-f]+")
+
+
+def checked_checkpoints(value):
+    """A saved session's checkpoints, without any that aren't loom's own: a session file
+    can come with a repo."""
+    if not isinstance(value, list):
+        return []
+    return [
+        cp
+        for cp in value
+        if isinstance(cp, dict)
+        and isinstance(cp.get("id"), str)
+        and CHECKPOINT_ID_RE.fullmatch(cp["id"])
+    ]
+
+
+def checked_plan(value):
+    """A saved plan's path, if it's a relative path inside the project."""
+    if not isinstance(value, str) or not value:
+        return None
+    for path in (PurePosixPath(value), PureWindowsPath(value)):
+        if path.is_absolute() or path.anchor or ".." in path.parts:
+            return None
+    return value
 
 
 def new_session_id():
@@ -65,13 +95,16 @@ class Session:
         self.directory = Path(directory) if directory else None
         self.id = session_id or new_session_id()
         self.data = data or {}
-        self.todos = list(self.data.get("todos") or [])
+        todos = self.data.get("todos")
+        self.todos = (
+            [todo for todo in todos if isinstance(todo, dict)] if isinstance(todos, list) else []
+        )
         self.created = self.data.get("created") or now()
         self.title = self.data.get("title") or ""
         # The approved plan's file (loom/plans.py), relative to the project root
-        self.plan = self.data.get("plan")
+        self.plan = checked_plan(self.data.get("plan"))
         # Where /rewind can go back to, oldest first (loom/checkpoints.py)
-        self.checkpoints = list(self.data.get("checkpoints") or [])
+        self.checkpoints = checked_checkpoints(self.data.get("checkpoints"))
         # The sub-agents' tasks started in this conversation (loom/subagents.py)
         self.tasks = []
 

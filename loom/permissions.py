@@ -2,7 +2,8 @@
 Decide which agent actions run without asking the user.
 
 Modes:
-- ask: reads inside the project run freely; edits and shell commands ask first.
+- ask: reads inside the project run freely, except secret files like .env (SECRET_PATHS);
+  edits and shell commands ask first.
 - accept-edits: edits inside the project also run freely; shell commands still ask.
 - plan: read-only. Edits and shell commands are refused, so the agent can only plan.
   It presents its plan with the exit_plan_mode tool, and approving the plan switches to
@@ -108,6 +109,25 @@ PROTECTED_PATHS = [
 ]
 
 
+# Files whose contents are secrets. Reading one asks, even inside the project and in
+# accept-edits or plan mode, unless an allow rule (like read(.env)) or a hook allows it;
+# grep over a folder skips them.
+SECRET_PATHS = [
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/id_rsa*",
+    "**/id_dsa*",
+    "**/id_ecdsa*",
+    "**/id_ed25519*",
+    "**/.netrc",
+    "**/.npmrc",
+    "**/.pypirc",
+    "**/.git-credentials",
+]
+
+
 def canonical_path(path):
     """path as a case-insensitive file system (APFS, NTFS) sees it, so .GIT/hooks or
     .Loom.conf.yml can't dodge the protected patterns: lower case, NFC, / separators, no
@@ -126,6 +146,11 @@ def canonical_path(path):
 def is_protected(path):
     path = canonical_path(path)
     return any(glob_match(pattern, path) for pattern in PROTECTED_PATHS)
+
+
+def is_secret(path):
+    path = canonical_path(path)
+    return any(glob_match(pattern, path) for pattern in SECRET_PATHS)
 
 
 def protects(action, root=None):
@@ -300,6 +325,11 @@ def split_command(command, windows=None):
                 quote = None
             cur += c
             i += 1
+            continue
+        if c == "#" and (not cur or cur[-1] in " \t"):
+            # A comment, to the end of the line: the shell runs none of it, quotes included
+            while i < len(command) and command[i] != "\n":
+                i += 1
             continue
         if c in "'\"":
             quote = c
@@ -523,7 +553,9 @@ class Permissions:
             # approve or a sub-agent, whose own actions ask; or the user said to stop asking
             return "allow"
         if action.kind == "read":
-            if action.inside or hook_allowed or self.is_allowed(action):
+            if hook_allowed or self.is_allowed(action):
+                return "allow"
+            if action.inside and not is_secret(action.target):
                 return "allow"
             return "ask"
         if action.kind == "web_search":
