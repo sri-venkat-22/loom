@@ -425,9 +425,14 @@ class TestTemplatesGenerateAndPass(unittest.TestCase):
                         text=True,
                         timeout=60,
                     )
-                    # Skip cleanly if scikit-learn isn't installed in this venv
-                    if "No module named 'sklearn'" not in (res.stdout + res.stderr):
-                        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    output = res.stdout + res.stderr
+                    # Skip cleanly if optional ML packages aren't installed in this venv
+                    missing_ml = any(
+                        f"No module named '{pkg}'" in output
+                        for pkg in ("sklearn", "pandas", "joblib")
+                    )
+                    if not missing_ml:
+                        self.assertEqual(res.returncode, 0, output)
                 elif name == "static-react":
                     self.assertTrue((Path(tmp) / "package.json").is_file())
                     self.assertTrue((Path(tmp) / "src" / "App.test.tsx").is_file())
