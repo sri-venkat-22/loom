@@ -37,10 +37,11 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
-    # The scraping tests convert HTML with pandoc. Without it loom downloads pandoc,
-    # asking GitHub's API for the release, which shared runners hit the rate limit of
+    # The scraping tests convert HTML with pandoc. Use Chocolatey instead of
+    # pandoc/actions/setup@v1, which fails on newer windows-latest images without unzip.
     - name: Install pandoc
-      uses: pandoc/actions/setup@v1
+      shell: pwsh
+      run: choco install pandoc --no-progress -y
 
     - name: Install dependencies
       run: |
