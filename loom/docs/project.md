@@ -213,6 +213,7 @@ agent> /project ship
 | Command | What it ships |
 |---------|---------------|
 | `/project ship` or `/project ship fly` | Deploys to Fly.io with `flyctl` |
+| `/project ship pages` | Deploys a static app to Cloudflare Pages with pinned Wrangler (`wrangler@3.114.17`); default for `static-react` / `static-html` stacks |
 | `/project ship --pr` | Pushes the `loom/launch` branch and opens a GitHub pull request with `gh` |
 | `/project ship --release` | Tags the commit (`v` and the version in `pyproject.toml` or `package.json`) and makes a GitHub release, with the deployment document as its notes |
 | `/project ship fly --pr`, `/project ship fly --release` | Deploys, then the GitHub step |
@@ -224,7 +225,10 @@ What loom does, in order:
    never stores, asks for or writes tokens: when something is missing, it says what to
    install, how to log in (`flyctl auth login`, `gh auth login`) and the names of the
    environment variables the tools read instead (`FLY_API_TOKEN`, `GH_TOKEN`), and stops.
-   It also needs `fly.toml` with the app's name.
+   It also needs `fly.toml` with the app's name. For **Cloudflare Pages** (`pages`),
+   set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in `~/.loom/credentials.json`
+   (`chmod 600`) and ensure Node.js is installed; Loom refuses to upload `.env`, key
+   files, `.git`, `.loom*`, or build outputs matching secret-looking patterns.
 2. **Local checks.** The template's Launch checks, `docker build` when there's a
    Dockerfile, and the [test command](#the-test-command). They must pass; their commands
    need your permission as usual.

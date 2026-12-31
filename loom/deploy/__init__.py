@@ -130,11 +130,12 @@ class Provider:
 def providers():
     """The providers, by name."""
     from .fly import FlyProvider
+    from .pages import PagesProvider
 
-    return {provider.name: provider for provider in (FlyProvider,)}
+    return {provider.name: provider for provider in (FlyProvider, PagesProvider)}
 
 
-PROVIDERS = ("fly",)
+PROVIDERS = ("fly", "pages")
 DEFAULT_PROVIDER = "fly"
 
 
@@ -175,3 +176,15 @@ def smoke_test(url, paths=SMOKE_PATHS, attempts=None, delay=None):
 def environment_names(provider):
     """The provider's environment variables that are set, by name only."""
     return [name for name in provider.env_vars if os.environ.get(name)]
+
+
+def redact_secrets(text, env_vars=()):
+    """Replace any non-empty value of env_vars present in text with [REDACTED]."""
+    if not text:
+        return text
+    cleaned = str(text)
+    for name in env_vars:
+        value = os.environ.get(name)
+        if value and len(value) >= 4:
+            cleaned = cleaned.replace(value, "[REDACTED]")
+    return cleaned

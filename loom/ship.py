@@ -23,7 +23,13 @@ files and document); /project ship [fly] [--pr|--release] ships it:
 import re
 
 from loom import deploy
-from loom.deploy import DEFAULT_PROVIDER, DeployError, environment_names, smoke_test
+from loom.deploy import (
+    DEFAULT_PROVIDER,
+    DeployError,
+    environment_names,
+    redact_secrets,
+    smoke_test,
+)
 from loom.deploy.github import LAUNCH_BRANCH, GitHub, project_version
 from loom.memory import FOUNDER
 from loom.orchestrator import TransitionError, now
@@ -89,11 +95,40 @@ class Ship:
             self.io.tool_error(f"  {line}")
         return False
 
+    def suggested_provider(self):
+        """Suggest 'pages' for static stacks, otherwise DEFAULT_PROVIDER."""
+        stack = self.state.data.get("stack") or {}
+        name = (stack.get("name") or "").strip().lower()
+        template = (stack.get("template") or "").strip().lower()
+        if name in ("static-react", "static-html") or template == "static-react":
+            return "pages"
+        return DEFAULT_PROVIDER
+
+    def clean_git_check(self):
+        """Require a clean git working tree before static Pages deploys."""
+        if not self.git:
+            return []
+        try:
+            dirty = self.git.git.status("--porcelain")
+        except Exception:
+            return []
+        if dirty and dirty.strip():
+            return ["Working tree has uncommitted changes. Commit or stash them before deploying."]
+        return []
+
+    def head_commit(self):
+        if not self.git:
+            return None
+        try:
+            return self.git.head.commit.hexsha[:12]
+        except Exception:
+            return None
+
     # /project ship
 
     def ship(self, provider_name=None, pr=False, release=False):
-        """Ship the project. Deploys to provider_name (the default provider unless only a
-        GitHub step is asked for), then opens a pull request or makes a release. Returns
+        """Ship the project. Deploys to provider_name (suggests pages for static stacks,
+        otherwise DEFAULT_PROVIDER), then opens a pull request or makes a release. Returns
         whether everything went."""
         if self.state.status(LAUNCH.key) not in ("review", "approved"):
             raise TransitionError(
@@ -102,7 +137,8 @@ class Ship:
         if pr and release:
             raise TransitionError("Ship with --pr or --release, not both.")
         deploying = provider_name is not None or not (pr or release)
-        provider = deploy.get_provider(provider_name or DEFAULT_PROVIDER) if deploying else None
+        chosen = provider_name or self.suggested_provider()
+        provider = deploy.get_provider(chosen) if deploying else None
         github = GitHub(self.git, self.root) if (pr or release) else None
         if github and not self.git:
             raise TransitionError("GitHub needs the project in a git repo.")
@@ -112,18 +148,26 @@ class Ship:
         missing = (provider.missing() if provider else []) + (github.missing() if github else [])
         if missing:
             return self.blocked(missing)
+        if provider and provider.name == "pages":
+            dirty = self.clean_git_check()
+            if dirty:
+                return self.blocked(dirty)
         plan = provider.plan(self.root) if provider else None
         if plan and plan.problems:
             return self.blocked(plan.problems)
 
-        if not self.local_checks(plan):
+        if not self.local_checks(plan, provider=provider):
             return False
+        if provider and hasattr(provider, "precheck_output"):
+            out_problems = provider.precheck_output(self.root)
+            if out_problems:
+                return self.blocked(out_problems)
         self.show_plan(provider, plan, github, pr, release)
         word = plan.app if plan else (LAUNCH_BRANCH if pr else "release")
         if not self.confirm(word, "Ship it?"):
             return False
 
-        record = dict(time=now(), source=self.source)
+        record = dict(time=now(), source=self.source, commit=self.head_commit())
         if provider and not self.deploy(provider, plan, record):
             return False
         if github and not self.github(github, pr, release, record):
@@ -153,14 +197,18 @@ class Ship:
 
     # The local checks
 
-    def local_checks(self, plan):
-        """The template's Launch checks, docker build, and the test command. Returns
-        whether they all pass."""
+    def local_checks(self, plan, provider=None):
+        """The template's Launch checks, provider build commands, docker build, and the
+        test command. Returns whether they all pass."""
         orchestrator = self.orchestrator
         template = orchestrator.template
         commands = []
         if template and template.checks_for("launch") and orchestrator.checks_allowed(template):
             commands += template.checks_for("launch")
+        if provider and hasattr(provider, "build_commands"):
+            for cmd in provider.build_commands(self.root):
+                if cmd not in commands:
+                    commands.append(cmd)
         if (self.root / "Dockerfile").is_file() and not any("docker build" in c for c in commands):
             if deploy.find_cli("docker"):
                 commands.append(f"docker build -t {(plan.app if plan else None) or 'app'} .")
@@ -196,10 +244,16 @@ class Ship:
         try:
             url = provider.deploy(self.root)
         except DeployError as err:
-            self.io.tool_error(str(err))
-            self.decide(f"Tried to deploy to {provider.title} as {plan.app}, which failed: {err}")
+            safe_err = redact_secrets(str(err), provider.env_vars)
+            self.io.tool_error(safe_err)
+            self.decide(
+                f"Tried to deploy to {provider.title} as {plan.app}, which failed: {safe_err}"
+            )
             return False
         record["url"] = url
+        dep_id = getattr(provider, "last_deployment_id", None)
+        if dep_id:
+            record["deployment_id"] = dep_id
         healthy, smoke = smoke_test(url)
         record.update(healthy=healthy, smoke=smoke, status=provider.status(url))
         self.decide(f"Deployed to {provider.title} as {plan.app} at {url}")
@@ -283,10 +337,16 @@ class Ship:
         parts = []
         if record.get("url"):
             region = f", region {record['region']}" if record.get("region") else ""
+            meta = []
+            if record.get("deployment_id"):
+                meta.append(f"id `{record['deployment_id']}`")
+            if record.get("commit"):
+                meta.append(f"commit `{record['commit'][:7]}`")
+            extra = f"; {', '.join(meta)}" if meta else ""
             smoke = "passed" if record.get("healthy") else "failed"
             parts.append(
                 f"deployed to {record['title']} as `{record['app']}`{region}, at"
-                f" {record['url']}; smoke test {smoke} ({record.get('smoke')})"
+                f" {record['url']}{extra}; smoke test {smoke} ({record.get('smoke')})"
             )
         if record.get("pr"):
             parts.append(f"pull request {record['pr']}")
