@@ -80,6 +80,8 @@ class TestPagesProviderAndSecurity(unittest.TestCase):
             orch.state.data["stack"] = dict(name="static-html", template=None)
             self.assertEqual(Ship(orch).suggested_provider(), "pages")
             orch.state.data["stack"] = dict(name="fastapi-react", template="fastapi-react")
+            self.assertEqual(Ship(orch).suggested_provider(), "render")
+            orch.state.data["stack"] = dict(name="other", template=None)
             self.assertEqual(Ship(orch).suggested_provider(), "fly")
 
     def test_scrub_env_removes_cloudflare_tokens_from_bash_tool(self):

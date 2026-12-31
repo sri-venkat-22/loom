@@ -1,0 +1,16 @@
+# Render Blueprint for a free-tier Docker web service.
+# Note: free services sleep after 15 idle minutes and local files are ephemeral.
+# Do not rely on SQLite for permanent storage; free Postgres expires after 30 days.
+# After creating the service once in Render, optionally record its ID below:
+# service_id: srv-REPLACE_ME
+services:
+  - type: web
+    name: app
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: PORT
+        value: "8000"

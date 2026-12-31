@@ -524,7 +524,7 @@ class Orchestrator:
         from loom.ship import Ship
 
         target = Ship(self).suggested_provider()
-        label = "Cloudflare Pages" if target == "pages" else "Fly.io"
+        label = {"pages": "Cloudflare Pages", "render": "Render"}.get(target, "Fly.io")
         self.io.tool_output(
             f"Ship it with /project ship {target} ({label}), and --pr or --release for GitHub;"
             " write it up with /project report."

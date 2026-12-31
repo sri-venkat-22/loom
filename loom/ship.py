@@ -96,13 +96,54 @@ class Ship:
         return False
 
     def suggested_provider(self):
-        """Suggest 'pages' for static stacks, otherwise DEFAULT_PROVIDER."""
+        """Suggest 'pages' for static stacks, 'render' for backend stacks, else default."""
         stack = self.state.data.get("stack") or {}
         name = (stack.get("name") or "").strip().lower()
         template = (stack.get("template") or "").strip().lower()
         if name in ("static-react", "static-html") or template == "static-react":
             return "pages"
+        if (
+            name in ("fastapi-react", "node-express-react")
+            or template == "fastapi-react"
+            or (self.root / "render.yaml").is_file()
+        ):
+            return "render"
         return DEFAULT_PROVIDER
+
+    def pushed_git_check(self):
+        """Require the current HEAD commit to be pushed to a remote before Render deploys."""
+        if not self.git:
+            return ["Render deploys from GitHub. Initialize a git repo and push first."]
+        try:
+            remotes = list(self.git.remotes)
+        except Exception:
+            remotes = []
+        if not remotes:
+            return [
+                "No git remote configured. Push this repo to GitHub before deploying to Render."
+            ]
+        try:
+            head = self.git.head.commit.hexsha
+            branch = self.git.active_branch.name
+        except Exception:
+            return ["Could not determine current git branch/commit to verify it is pushed."]
+        # Check if any remote branch ref points to or contains HEAD
+        try:
+            refs = self.git.git.branch("-r", "--contains", head)
+            if refs and refs.strip():
+                return []
+        except Exception:
+            pass
+        return [
+            f"Commit {head[:7]} on '{branch}' has not been pushed to a remote."
+            f" Run `git push origin {branch}` before deploying to Render."
+        ]
+
+    def committed_secrets_check(self):
+        """Block deploy if tracked repo files look like they contain committed secrets."""
+        from loom.deploy.render import scan_tracked_secrets
+
+        return scan_tracked_secrets(self.root, git_repo=self.git)
 
     def clean_git_check(self):
         """Require a clean git working tree before static Pages deploys."""
@@ -122,11 +163,12 @@ class Ship:
             ]
         return []
 
-    def head_commit(self):
+    def head_commit(self, full=False):
         if not self.git:
             return None
         try:
-            return self.git.head.commit.hexsha[:12]
+            sha = self.git.head.commit.hexsha
+            return sha if full else sha[:12]
         except Exception:
             return None
 
@@ -154,13 +196,24 @@ class Ship:
         missing = (provider.missing() if provider else []) + (github.missing() if github else [])
         if missing:
             return self.blocked(missing)
-        if provider and provider.name == "pages":
+        if provider and provider.name in ("pages", "render"):
             dirty = self.clean_git_check()
             if dirty:
                 return self.blocked(dirty)
+        if provider and provider.name == "render":
+            unpushed = self.pushed_git_check()
+            if unpushed:
+                return self.blocked(unpushed)
+            secrets = self.committed_secrets_check()
+            if secrets:
+                return self.blocked(secrets)
         plan = provider.plan(self.root) if provider else None
         if plan and plan.problems:
             return self.blocked(plan.problems)
+        if provider and provider.name == "render" and hasattr(provider, "check_env_vars"):
+            env_problems = provider.check_env_vars(self.root)
+            if env_problems:
+                return self.blocked(env_problems)
 
         if not self.local_checks(plan, provider=provider):
             return False
@@ -173,7 +226,11 @@ class Ship:
         if not self.confirm(word, "Ship it?"):
             return False
 
-        record = dict(time=now(), source=self.source, commit=self.head_commit())
+        record = dict(
+            time=now(),
+            source=self.source,
+            commit=self.head_commit(full=bool(provider and provider.name == "render")),
+        )
         if provider and not self.deploy(provider, plan, record):
             return False
         if github and not self.github(github, pr, release, record):
@@ -248,7 +305,10 @@ class Ship:
             provider=provider.name, title=provider.title, app=plan.app, region=plan.region
         )
         try:
-            url = provider.deploy(self.root)
+            if provider.name == "render":
+                url = provider.deploy(self.root, commit=record.get("commit"))
+            else:
+                url = provider.deploy(self.root)
         except DeployError as err:
             safe_err = redact_secrets(str(err), provider.env_vars)
             self.io.tool_error(safe_err)
@@ -260,13 +320,24 @@ class Ship:
         dep_id = getattr(provider, "last_deployment_id", None)
         if dep_id:
             record["deployment_id"] = dep_id
-        healthy, smoke = smoke_test(url)
+        if provider.name == "render":
+            health_path = getattr(provider, "health_path", "/api/health")
+            paths = tuple(dict.fromkeys([health_path, "/health", "/"]))
+            healthy, smoke = smoke_test(url, paths=paths, check_assets=True, require_body=True)
+        elif provider.name == "pages":
+            healthy, smoke = smoke_test(url, paths=("/",), check_assets=True, require_body=True)
+        else:
+            healthy, smoke = smoke_test(url)
         record.update(healthy=healthy, smoke=smoke, status=provider.status(url))
         self.decide(f"Deployed to {provider.title} as {plan.app} at {url}")
         if healthy:
             self.io.tool_output(f"Shipped: {url} ({smoke}).", bold=True)
             self.io.tool_output(f"Live URL: {url}")
         else:
+            if hasattr(provider, "recent_logs"):
+                logs = provider.recent_logs(dep_id)
+                if logs:
+                    self.io.tool_error(f"Recent logs:\n{logs}")
             self.io.tool_error(
                 f"Deployed to {url}, but the smoke test failed: {smoke}. Look at the app's"
                 f" logs ({provider.logs_hint}), and go back to the release before with /project"
@@ -397,11 +468,29 @@ class Ship:
         if not self.confirm(record["app"], "Roll back?"):
             return False
         try:
-            what = provider.rollback(self.root)
+            if provider.name == "render":
+                what = provider.rollback(
+                    self.root,
+                    current_id=record.get("deployment_id"),
+                    current_commit=record.get("commit"),
+                    history=self.state.data.get("deployments") or [],
+                )
+            else:
+                what = provider.rollback(self.root)
         except DeployError as err:
-            self.io.tool_error(str(err))
+            self.io.tool_error(redact_secrets(str(err), provider.env_vars))
             return False
-        healthy, smoke = smoke_test(record["url"]) if record.get("url") else (None, "")
+        if record.get("url"):
+            if provider.name == "render":
+                health_path = getattr(provider, "health_path", "/api/health")
+                paths = tuple(dict.fromkeys([health_path, "/health", "/"]))
+                healthy, smoke = smoke_test(
+                    record["url"], paths=paths, check_assets=True, require_body=True
+                )
+            else:
+                healthy, smoke = smoke_test(record["url"])
+        else:
+            healthy, smoke = (None, "")
         self.decide(f"Rolled back {provider.title} app {record['app']} to {what}")
         record.update(rolled_back=now(), rolled_back_to=what, healthy=healthy, smoke=smoke)
         self.state.log(LAUNCH.key, "rolled back", what)

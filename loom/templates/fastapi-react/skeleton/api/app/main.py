@@ -12,6 +12,7 @@ app = FastAPI(title="app")
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 
+@app.get("/health")
 @app.get("/api/health")
 def health():
     return {"status": "ok"}

@@ -40,7 +40,7 @@ KILL_GRACE = 5
 # which the code those commands run (a repo's tests, say) could otherwise read
 SECRET_ENV_RE = re.compile(
     r"(KEY|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|AUTH|(^|_)PAT)$"
-    r"|API_?KEY|SECRET|^AWS_.*(KEY|TOKEN)|^CLOUDFLARE_ACCOUNT_ID$",
+    r"|API_?KEY|SECRET|^AWS_.*(KEY|TOKEN)|^CLOUDFLARE_ACCOUNT_ID$|^RENDER_SERVICE_ID$",
     re.IGNORECASE,
 )
 

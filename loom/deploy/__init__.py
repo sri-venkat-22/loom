@@ -24,22 +24,32 @@ Fly.io (loom/deploy/fly.py) is the first provider; Render and Vercel can be adde
 way, in PROVIDERS.
 """
 
+import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
 # How long a provider's command may run, in seconds: a deploy builds an image
 CLI_TIMEOUT = 900
-# The smoke test: the paths it tries, how often, and how long it waits in between
-SMOKE_PATHS = ("/health", "/")
+# The smoke test / health check: paths, increasing cold-start waits, and timeout
+SMOKE_PATHS = ("/api/health", "/health", "/")
 SMOKE_ATTEMPTS = 5
 SMOKE_DELAY = 3
+SMOKE_BACKOFF_DELAYS = (2, 4, 8, 15, 25)
 SMOKE_TIMEOUT = 10
+MAX_ASSETS_CHECKED = 10
+SRC_OR_HREF_RE = re.compile(
+    r"""<script\b[^>]*\bsrc=["']([^"']+)["']"""
+    r"""|<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["']([^"']+)["']""",
+    re.IGNORECASE,
+)
 
 
 class DeployError(Exception):
@@ -136,11 +146,12 @@ def providers():
     """The providers, by name."""
     from .fly import FlyProvider
     from .pages import PagesProvider
+    from .render import RenderProvider
 
-    return {provider.name: provider for provider in (FlyProvider, PagesProvider)}
+    return {provider.name: provider for provider in (FlyProvider, PagesProvider, RenderProvider)}
 
 
-PROVIDERS = ("fly", "pages")
+PROVIDERS = ("fly", "pages", "render")
 DEFAULT_PROVIDER = "fly"
 
 
@@ -168,17 +179,106 @@ def _ssl_context():
         return ssl.create_default_context()
 
 
-def smoke_test(url, paths=SMOKE_PATHS, attempts=None, delay=None):
-    """Check that the app at url answers: GET each of paths until one succeeds, trying
-    again for a while, since a new deploy can take a moment to start. Returns (ok, what
-    happened)."""
-    attempts = SMOKE_ATTEMPTS if attempts is None else attempts
-    delay = SMOKE_DELAY if delay is None else delay
+def extract_asset_urls(page_url, html_text):
+    """Return same-origin stylesheet/script asset URLs found in an HTML page."""
+    if not html_text:
+        return []
+    origin = urllib.parse.urlsplit(page_url)
+    seen = set()
+    assets = []
+    for match in SRC_OR_HREF_RE.finditer(html_text):
+        raw = (match.group(1) or match.group(2) or "").strip()
+        if not raw or raw.startswith(("data:", "javascript:", "mailto:")):
+            continue
+        resolved = urllib.parse.urljoin(page_url, raw)
+        parts = urllib.parse.urlsplit(resolved)
+        if parts.scheme not in ("http", "https"):
+            continue
+        if parts.netloc != origin.netloc:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        assets.append(resolved)
+        if len(assets) >= MAX_ASSETS_CHECKED:
+            break
+    return assets
+
+
+def _validate_health_body(path, content_type, body_text):
+    """Validate response body for JSON health endpoints and HTML web pages."""
+    is_health = path.rstrip("/").endswith("/health")
+    stripped = (body_text or "").strip()
+    if is_health:
+        if not stripped:
+            return False, "empty health body"
+        if "json" in (content_type or "").lower() or stripped.startswith("{"):
+            try:
+                data = json.loads(stripped)
+            except ValueError:
+                return False, "invalid JSON in health body"
+            if isinstance(data, dict) and data.get("status") == "ok":
+                return True, "ok"
+            return False, f"unexpected health body: {stripped[:80]}"
+        if "ok" in stripped.lower():
+            return True, "ok"
+        return False, f"unexpected health body: {stripped[:80]}"
+    if not stripped:
+        return False, "empty response body"
+    return True, "ok"
+
+
+def _check_page_assets(page_url, html_text, context):
+    """Verify same-origin JS/CSS assets referenced by a web page return HTTP 200."""
+    assets = extract_asset_urls(page_url, html_text)
+    for asset_url in assets:
+        try:
+            req = urllib.request.Request(asset_url, headers={"User-Agent": "loom-smoke-test"})
+            with urllib.request.urlopen(req, timeout=SMOKE_TIMEOUT, context=context) as resp:
+                if resp.status != 200:
+                    return False, f"asset {asset_url} answered {resp.status}"
+        except urllib.error.HTTPError as err:
+            return False, f"asset {asset_url} answered {err.code}"
+        except (urllib.error.URLError, OSError, ValueError) as err:
+            reason = getattr(err, "reason", err)
+            return False, f"asset {asset_url} failed: {reason}"
+    return True, len(assets)
+
+
+def smoke_test(
+    url,
+    paths=SMOKE_PATHS,
+    attempts=None,
+    delay=None,
+    delays=None,
+    check_assets=False,
+    require_body=False,
+    sleeper=time.sleep,
+):
+    """Check that the app at url answers with HTTP 200 and expected body.
+
+    Supports increasing cold-start waits (delays), optional health-body validation
+    (require_body), and verifying same-origin JS/CSS assets on web pages (check_assets).
+    Returns (ok, what happened).
+    """
+    if delays is not None:
+        wait_schedule = tuple(delays)
+        total_attempts = max(1, len(wait_schedule) + 1)
+    elif delay is not None or attempts is not None:
+        total_attempts = max(1, SMOKE_ATTEMPTS if attempts is None else attempts)
+        step = SMOKE_DELAY if delay is None else delay
+        wait_schedule = tuple(step for _ in range(max(0, total_attempts - 1)))
+    else:
+        wait_schedule = SMOKE_BACKOFF_DELAYS
+        total_attempts = len(wait_schedule) + 1
+
     context = _ssl_context()
     last = "no answer"
-    for attempt in range(max(1, attempts)):
+    for attempt in range(total_attempts):
         if attempt:
-            time.sleep(delay)
+            wait = wait_schedule[min(attempt - 1, len(wait_schedule) - 1)]
+            if wait:
+                sleeper(wait)
         for path in paths:
             target = url.rstrip("/") + path
             try:
@@ -186,7 +286,31 @@ def smoke_test(url, paths=SMOKE_PATHS, attempts=None, delay=None):
                 with urllib.request.urlopen(
                     request, timeout=SMOKE_TIMEOUT, context=context
                 ) as response:
-                    return True, f"GET {path} answered {response.status}"
+                    status = response.status
+                    if status != 200 and require_body:
+                        last = f"GET {path} answered {status}"
+                        continue
+                    body_text = ""
+                    content_type = ""
+                    if require_body or check_assets:
+                        raw = response.read(200_000)
+                        body_text = raw.decode("utf-8", errors="replace") if raw else ""
+                        headers = getattr(response, "headers", None)
+                        content_type = headers.get("Content-Type", "") if headers else ""
+                    if require_body:
+                        ok_body, detail = _validate_health_body(path, content_type, body_text)
+                        if not ok_body:
+                            last = f"GET {path} answered {status} ({detail})"
+                            continue
+                    if check_assets and not path.rstrip("/").endswith("/health"):
+                        if "html" in content_type.lower() or "<html" in body_text.lower():
+                            ok_assets, info = _check_page_assets(target, body_text, context)
+                            if not ok_assets:
+                                last = f"GET {path} answered {status}, but {info}"
+                                continue
+                            if info:
+                                return True, f"GET {path} answered {status} ({info} assets ok)"
+                    return True, f"GET {path} answered {status}"
             except urllib.error.HTTPError as err:
                 last = f"GET {path} answered {err.code}"
             except (urllib.error.URLError, OSError, ValueError) as err:
