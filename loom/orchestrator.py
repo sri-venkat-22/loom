@@ -521,9 +521,13 @@ class Orchestrator:
         self.io.rule()
         self.io.tool_output("Project complete: all six phases are approved.", bold=True)
         self.show_documents()
+        from loom.ship import Ship
+
+        target = Ship(self).suggested_provider()
+        label = "Cloudflare Pages" if target == "pages" else "Fly.io"
         self.io.tool_output(
-            "Ship it with /project ship (Fly.io), and --pr or --release for GitHub; write it up"
-            " with /project report."
+            f"Ship it with /project ship {target} ({label}), and --pr or --release for GitHub;"
+            " write it up with /project report."
         )
         return True
 

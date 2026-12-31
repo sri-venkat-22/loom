@@ -112,8 +112,14 @@ class Ship:
             dirty = self.git.git.status("--porcelain")
         except Exception:
             return []
-        if dirty and dirty.strip():
-            return ["Working tree has uncommitted changes. Commit or stash them before deploying."]
+        lines = [line.strip() for line in (dirty or "").splitlines() if line.strip()]
+        if lines:
+            shown = ", ".join(lines[:8])
+            more = f" (+{len(lines) - 8} more)" if len(lines) > 8 else ""
+            return [
+                "Working tree has uncommitted changes. Commit or stash them before deploying"
+                f" (e.g. /commit or git stash): {shown}{more}"
+            ]
         return []
 
     def head_commit(self):
@@ -259,6 +265,7 @@ class Ship:
         self.decide(f"Deployed to {provider.title} as {plan.app} at {url}")
         if healthy:
             self.io.tool_output(f"Shipped: {url} ({smoke}).", bold=True)
+            self.io.tool_output(f"Live URL: {url}")
         else:
             self.io.tool_error(
                 f"Deployed to {url}, but the smoke test failed: {smoke}. Look at the app's"
