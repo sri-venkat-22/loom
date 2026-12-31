@@ -269,7 +269,7 @@ class Ship:
         else:
             self.io.tool_error(
                 f"Deployed to {url}, but the smoke test failed: {smoke}. Look at the app's"
-                f" logs ({provider.cli} logs), and go back to the release before with /project"
+                f" logs ({provider.logs_hint}), and go back to the release before with /project"
                 " rollback."
             )
         return True

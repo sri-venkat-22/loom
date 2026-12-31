@@ -6,7 +6,13 @@ from unittest.mock import MagicMock, patch
 
 from loom import deploy, tools
 from loom.deploy import DeployError
-from loom.deploy.pages import WRANGLER_VERSION, PagesProvider, scan_build_output
+from loom.deploy.pages import (
+    WRANGLER_VERSION,
+    PagesProvider,
+    detect_app_name,
+    scan_build_output,
+    select_production_url,
+)
 from loom.io import InputOutput
 from loom.orchestrator import Orchestrator
 from loom.phases import PHASES_BY_KEY
@@ -19,6 +25,7 @@ FAKE_TOKEN = "cf_secret_token_value_1234567890"
 FAKE_ACCOUNT = "cf_account_id_value_9876543210"
 FAKE_UUID = "12345678-1234-4321-8765-1234567890ab"
 FAKE_URL = "https://abc123.my-static-app.pages.dev"
+PROD_URL = "https://my-static-app.pages.dev"
 
 
 def make_static_project(root, name="my-static-app"):
@@ -171,11 +178,12 @@ class TestPagesProviderAndSecurity(unittest.TestCase):
                 provider = deploy.get_provider("pages", app="my-static-app")
                 url = provider.deploy(root)
 
-            self.assertEqual(url, FAKE_URL)
+            self.assertEqual(url, PROD_URL)
             self.assertEqual(provider.last_deployment_id, FAKE_UUID)
             self.assertEqual(calls[0][:3], ["npx", "--yes", f"wrangler@{WRANGLER_VERSION}"])
             self.assertIn("create", calls[0])
             self.assertIn("deploy", calls[1])
+            self.assertIn("--branch=main", calls[1])
 
             # Ensure error messages never leak tokens
             with (
@@ -230,19 +238,19 @@ class TestPagesProviderAndSecurity(unittest.TestCase):
             self.assertTrue(ok)
             dep = orch.state.data["deployment"]
             self.assertEqual(dep["provider"], "pages")
-            self.assertEqual(dep["url"], FAKE_URL)
+            self.assertEqual(dep["url"], PROD_URL)
             self.assertEqual(dep["deployment_id"], FAKE_UUID)
             self.assertTrue(dep["time"])
             self.assertTrue(dep["healthy"])
 
             # Verify dashboard timeline exposes url + deployment_id
             dash = timeline(root)
-            self.assertEqual(dash["deployment"]["url"], FAKE_URL)
+            self.assertEqual(dash["deployment"]["url"], PROD_URL)
             self.assertEqual(dash["deployment"]["deployment_id"], FAKE_UUID)
 
             # Verify report includes url + id + never leaks token
             report_md = ProjectReport(root, orch.state, orch.memory.decisions()).markdown()
-            self.assertIn(FAKE_URL, report_md)
+            self.assertIn(PROD_URL, report_md)
             self.assertIn(FAKE_UUID, report_md)
             self.assertNotIn(FAKE_TOKEN, report_md)
 
@@ -273,3 +281,51 @@ class TestPagesProviderAndSecurity(unittest.TestCase):
             ):
                 self.assertFalse(Ship(orch).ship("pages"))
                 mock_cli.assert_not_called()
+
+    def test_select_production_url_and_generic_app_name(self):
+        output = (
+            "Deployment complete! Take a peek over at https://a1b2c3d4.app-dx3.pages.dev\n"
+            "Deployment alias URL: https://master.app-dx3.pages.dev\n"
+        )
+        self.assertEqual(select_production_url(output, "app"), "https://app-dx3.pages.dev")
+        self.assertEqual(
+            select_production_url("No URL here", "my-demo"),
+            "https://my-demo.pages.dev",
+        )
+        with GitTemporaryDirectory() as root:
+            make_static_project(root, name="app")
+            expected = Path(root).name.lower().replace("_", "-")
+            self.assertEqual(detect_app_name(root), expected)
+
+    def test_smoke_failure_uses_pages_logs_hint_not_npx_logs(self):
+        with GitTemporaryDirectory() as root:
+            make_static_project(root)
+            io = InputOutput(yes=None, pretty=False, fancy_input=False)
+            io.prompt_ask = MagicMock(return_value="my-static-app")
+            io.tool_output = MagicMock()
+            io.tool_error = MagicMock()
+            orch = make_orchestrator(root, io=io, stack="static-react")
+            orch.run_tests = MagicMock(return_value=(True, "ok"))
+
+            def fake_run_cli(args, cwd=None, timeout=900):
+                if "create" in args:
+                    return 0, "Project already exists"
+                return 0, f"Deployment {FAKE_UUID} live at https://master.my-static-app.pages.dev"
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "CLOUDFLARE_API_TOKEN": FAKE_TOKEN,
+                        "CLOUDFLARE_ACCOUNT_ID": FAKE_ACCOUNT,
+                    },
+                ),
+                patch("loom.deploy.pages.find_cli", return_value="/usr/local/bin/node"),
+                patch("loom.deploy.pages.run_cli", side_effect=fake_run_cli),
+                patch("loom.ship.smoke_test", return_value=(False, "GET / failed: SSL error")),
+            ):
+                Ship(orch).ship("pages")
+
+            err = " ".join(str(call.args[0]) for call in io.tool_error.call_args_list)
+            self.assertIn("Cloudflare Pages dashboard -> Deployments", err)
+            self.assertNotIn("npx logs", err)

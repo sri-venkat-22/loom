@@ -106,6 +106,10 @@ class Provider:
     def deploy(self, root):
         raise NotImplementedError
 
+    @property
+    def logs_hint(self):
+        return f"{self.cli} logs"
+
     def status(self, url):
         raise NotImplementedError
 

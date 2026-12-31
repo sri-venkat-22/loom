@@ -14,6 +14,10 @@ ACCOUNT_ENV = "CLOUDFLARE_ACCOUNT_ID"
 
 DIST_CANDIDATES = ("dist", "build", "out", "web/dist")
 URL_RE = re.compile(r"https://[^\s'\"<>]+\.pages\.dev[^\s'\"<>]*", re.IGNORECASE)
+SUBDOMAIN_URL_RE = re.compile(r"^https://(?:[^./]+\.)?([^./]+)\.pages\.dev(?:/.*)?$", re.IGNORECASE)
+GENERIC_APP_NAMES = frozenset(
+    {"app", "site", "web", "frontend", "client", "my-app", "vite-project"}
+)
 UUID_RE = re.compile(
     r"\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b",
     re.IGNORECASE,
@@ -154,10 +158,28 @@ def detect_app_name(root):
         try:
             data = json.loads(pkg_path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and data.get("name"):
-                return sanitize_project_name(str(data["name"]))
+                candidate = sanitize_project_name(str(data["name"]))
+                if candidate not in GENERIC_APP_NAMES:
+                    return candidate
         except (OSError, ValueError):
             pass
     return sanitize_project_name(root.name)
+
+
+def select_production_url(output, fallback_app):
+    """Return the single-level https://<project>.pages.dev URL from Wrangler output.
+
+    Wrangler prints immutable/branch preview URLs like https://<hash>.<slug>.pages.dev
+    or https://master.<slug>.pages.dev, which can fail SSL handshakes right after
+    project creation. Extracting <slug> also preserves Cloudflare's suffix (e.g. app-dx3).
+    """
+    urls = [u.rstrip("/.") for u in URL_RE.findall(output or "")]
+    for url in urls:
+        match = SUBDOMAIN_URL_RE.match(url)
+        if match:
+            slug = match.group(1).lower()
+            return f"https://{slug}.pages.dev"
+    return f"https://{fallback_app}.pages.dev"
 
 
 def has_build_script(root):
@@ -272,6 +294,7 @@ class PagesProvider(Provider):
             self.dist_dir,
             "--project-name",
             self.app,
+            "--branch=main",
             cwd=root,
         )
         if code:
@@ -279,11 +302,14 @@ class PagesProvider(Provider):
                 f"wrangler pages deploy failed (exit code {code}):\n"
                 f"{redact_secrets(tail(output), self.env_vars)}"
             )
-        urls = URL_RE.findall(output or "")
-        url = urls[-1].rstrip("/.") if urls else f"https://{self.app}.pages.dev"
+        url = select_production_url(output, self.app)
         uuids = UUID_RE.findall(output or "")
         self.last_deployment_id = uuids[-1] if uuids else None
         return url
+
+    @property
+    def logs_hint(self):
+        return "Cloudflare Pages dashboard -> Deployments"
 
     def status(self, url):
         return f"Cloudflare Pages ({self.app}): {url}"
