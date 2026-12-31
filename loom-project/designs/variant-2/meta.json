@@ -1,0 +1,12 @@
+{
+  "id": "variant-2",
+  "title": "TabTwin \u2014 Duplicate Tab Manager",
+  "style": "Moody dark slate workspace with amber glow accents and hairline borders",
+  "notes": "390px mobile-first card layout scaling to a two-column desktop grid; deep ink palette (#0a0c11 surfaces) with a single vivid amber (#f5a524) accent; system font stack, generous radii, high-contrast text",
+  "source": "html-fallback",
+  "html_path": "loom-project/designs/variant-2/index.html",
+  "notes_path": "loom-project/designs/variant-2/notes.md",
+  "screenshot_path": null,
+  "project_id": null,
+  "screen_id": null
+}
