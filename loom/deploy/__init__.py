@@ -26,6 +26,7 @@ way, in PROVIDERS.
 
 import os
 import shutil
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -153,12 +154,27 @@ def get_provider(name, app=None):
     return provider(app=app)
 
 
+def _ssl_context():
+    """Return a verified SSL context, using certifi's CA bundle when available.
+
+    On macOS python.org installs, the bundled OpenSSL cert.pem may be missing even
+    though certifi is installed in the virtualenv.
+    """
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
 def smoke_test(url, paths=SMOKE_PATHS, attempts=None, delay=None):
     """Check that the app at url answers: GET each of paths until one succeeds, trying
     again for a while, since a new deploy can take a moment to start. Returns (ok, what
     happened)."""
     attempts = SMOKE_ATTEMPTS if attempts is None else attempts
     delay = SMOKE_DELAY if delay is None else delay
+    context = _ssl_context()
     last = "no answer"
     for attempt in range(max(1, attempts)):
         if attempt:
@@ -167,7 +183,9 @@ def smoke_test(url, paths=SMOKE_PATHS, attempts=None, delay=None):
             target = url.rstrip("/") + path
             try:
                 request = urllib.request.Request(target, headers={"User-Agent": "loom-smoke-test"})
-                with urllib.request.urlopen(request, timeout=SMOKE_TIMEOUT) as response:
+                with urllib.request.urlopen(
+                    request, timeout=SMOKE_TIMEOUT, context=context
+                ) as response:
                     return True, f"GET {path} answered {response.status}"
             except urllib.error.HTTPError as err:
                 last = f"GET {path} answered {err.code}"

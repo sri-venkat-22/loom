@@ -329,3 +329,17 @@ class TestPagesProviderAndSecurity(unittest.TestCase):
             err = " ".join(str(call.args[0]) for call in io.tool_error.call_args_list)
             self.assertIn("Cloudflare Pages dashboard -> Deployments", err)
             self.assertNotIn("npx logs", err)
+
+    def test_smoke_test_uses_verified_ssl_context(self):
+        fake_resp = MagicMock()
+        fake_resp.status = 200
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+        with patch("loom.deploy.urllib.request.urlopen", return_value=fake_resp) as mock_open:
+            ok, msg = deploy.smoke_test("https://example.pages.dev", paths=("/",), attempts=1)
+        self.assertTrue(ok)
+        self.assertEqual(msg, "GET / answered 200")
+        ctx = mock_open.call_args.kwargs.get("context")
+        self.assertIsNotNone(ctx)
+        self.assertTrue(ctx.check_hostname)
+        self.assertEqual(ctx.verify_mode.name, "CERT_REQUIRED")
