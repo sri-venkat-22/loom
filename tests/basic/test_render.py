@@ -303,12 +303,13 @@ class TestRenderProvider(unittest.TestCase):
             self.assertIn("Anthropic API key", joined)
             self.assertNotIn(fake_anthropic, joined)
 
-            # Unpushed commit blocks Render ship
+            # Committed secret blocks Render ship before any push
             io = InputOutput(yes=None, pretty=False, fancy_input=False)
             io.tool_error = MagicMock()
             orch = make_orchestrator(root, io=io, stack="fastapi-react")
             orch.coder.repo = MagicMock()
             orch.coder.repo.repo.git.status.return_value = ""
+            orch.coder.repo.repo.git.ls_files.return_value = "config.py\n"
             orch.coder.repo.repo.remotes = [MagicMock()]
             orch.coder.repo.repo.head.commit.hexsha = FAKE_COMMIT_1
             orch.coder.repo.repo.active_branch.name = "main"
@@ -321,7 +322,55 @@ class TestRenderProvider(unittest.TestCase):
                 ok = Ship(orch).ship("render")
             self.assertFalse(ok)
             err = " ".join(str(c.args[0]) for c in io.tool_error.call_args_list)
+            self.assertIn("Anthropic API key", err)
+            self.assertNotIn(fake_anthropic, err)
+
+            # Without secrets: declining push blocks with "not been pushed"
+            io.tool_error.reset_mock()
+            io.confirm_ask = MagicMock(return_value=False)
+            orch.coder.repo.repo.git.ls_files.return_value = "Dockerfile\nrender.yaml\n"
+            with patch.dict(
+                os.environ,
+                {"RENDER_API_KEY": FAKE_KEY, "RENDER_SERVICE_ID": FAKE_SERVICE_ID},
+            ):
+                ok = Ship(orch).ship("render")
+            self.assertFalse(ok)
+            err = " ".join(str(c.args[0]) for c in io.tool_error.call_args_list)
             self.assertIn("not been pushed", err)
+
+    def test_auto_commit_and_auto_push_interactive(self):
+        with GitTemporaryDirectory() as root:
+            make_backend_project(root)
+            io = InputOutput(yes=None, pretty=False, fancy_input=False)
+            io.confirm_ask = MagicMock(return_value=True)
+            io.tool_output = MagicMock()
+            io.tool_error = MagicMock()
+            orch = make_orchestrator(root, io=io, stack="fastapi-react")
+            repo = MagicMock()
+            repo.git.status.side_effect = ["A  Dockerfile\n", ""]
+            repo.git.ls_files.return_value = "Dockerfile\nrender.yaml\n"
+            remote = MagicMock()
+            remote.name = "origin"
+            repo.remotes = [remote]
+            repo.head.commit.hexsha = FAKE_COMMIT_1
+            repo.active_branch.name = "main"
+            repo.git.branch.side_effect = ["", "  origin/main\n"]
+            orch.coder.repo = MagicMock(repo=repo)
+
+            ship = Ship(orch)
+            self.assertEqual(ship.auto_commit_clean_tree(), [])
+            repo.git.add.assert_called_once_with("-A")
+            repo.git.commit.assert_called_once()
+            self.assertEqual(ship.ensure_pushed_for_render(), [])
+            repo.git.push.assert_called_once_with("-u", "origin", "main")
+
+            # Refuses to auto-commit a dirty .env file
+            repo.git.status.side_effect = None
+            repo.git.status.return_value = "?? .env\n"
+            repo.git.add.reset_mock()
+            problems = ship.auto_commit_clean_tree()
+            self.assertTrue(any(".env" in p for p in problems))
+            repo.git.add.assert_not_called()
 
     def test_ship_render_end_to_end_mocked(self):
         with GitTemporaryDirectory() as root:

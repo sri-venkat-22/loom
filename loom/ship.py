@@ -21,6 +21,7 @@ files and document); /project ship [fly] [--pr|--release] ships it:
 """
 
 import re
+from pathlib import Path
 
 from loom import deploy
 from loom.deploy import (
@@ -145,15 +146,149 @@ class Ship:
 
         return scan_tracked_secrets(self.root, git_repo=self.git)
 
-    def clean_git_check(self):
-        """Require a clean git working tree before static Pages deploys."""
+    def _dirty_lines(self):
         if not self.git:
             return []
         try:
             dirty = self.git.git.status("--porcelain")
         except Exception:
             return []
-        lines = [line.strip() for line in (dirty or "").splitlines() if line.strip()]
+        return [line for line in (dirty or "").splitlines() if line.strip()]
+
+    def _dirty_paths(self):
+        paths = []
+        for line in self._dirty_lines():
+            # porcelain format: XY <path> or XY <old> -> <new>
+            entry = line[3:].strip() if len(line) > 3 else line.strip()
+            if " -> " in entry:
+                entry = entry.split(" -> ", 1)[1].strip()
+            entry = entry.strip('"')
+            if entry:
+                paths.append(entry)
+        return paths
+
+    def _scan_paths_for_secrets(self, rel_paths):
+        from loom.deploy.pages import MAX_SCAN_BYTES, SECRET_PATTERNS, is_blocked_path
+
+        problems = []
+        for rel_str in rel_paths:
+            rel = Path(rel_str)
+            blocked = is_blocked_path(rel.parts)
+            if blocked:
+                problems.append(f"Refusing to commit '{rel.as_posix()}': {blocked}.")
+                continue
+            full = self.root / rel
+            if not full.is_file() or full.is_symlink():
+                continue
+            try:
+                if full.stat().st_size > MAX_SCAN_BYTES:
+                    continue
+                data = full.read_bytes()
+            except OSError:
+                continue
+            if b"\0" in data[:8000]:
+                continue
+            text = data.decode("utf-8", errors="ignore")
+            for label, pattern in SECRET_PATTERNS:
+                if pattern.search(text):
+                    problems.append(
+                        f"Refusing to commit '{rel.as_posix()}': looks like it contains a {label}."
+                    )
+        return problems
+
+    def auto_commit_clean_tree(self):
+        """Offer to commit safe uncommitted changes before shipping (never commits secrets).
+
+        Returns [] when the tree is clean or committed cleanly, otherwise blocking messages.
+        """
+        dirty = self.clean_git_check()
+        if not dirty:
+            return []
+        if self.unattended or not self.git:
+            return dirty
+        rel_paths = self._dirty_paths()
+        secret_problems = self._scan_paths_for_secrets(rel_paths)
+        if secret_problems:
+            return secret_problems
+        count = len(self._dirty_lines())
+        noun = "change" if count == 1 else "changes"
+        if not self.io.confirm_ask(
+            f"Working tree has {count} uncommitted {noun}. Commit them now before deploying?",
+            default="y",
+        ):
+            return dirty
+        try:
+            self.git.git.add("-A")
+            self.git.git.commit("-m", "chore: prepare project for deployment")
+        except Exception as err:
+            safe_err = redact_secrets(str(err))
+            return [f"Unable to commit changes automatically: {safe_err}"]
+        self.io.tool_output("Committed pending changes for deployment.")
+        return self.clean_git_check()
+
+    def ensure_pushed_for_render(self):
+        """Ensure HEAD is committed without secrets and pushed to a remote for Render.
+
+        In interactive sessions, offers to create a private GitHub repo (via gh) or push
+        the current branch automatically so the user never has to run git push manually.
+        """
+        unpushed = self.pushed_git_check()
+        if not unpushed:
+            return []
+        # Never push a secret to GitHub
+        secrets = self.committed_secrets_check()
+        if secrets:
+            return secrets
+        if self.unattended or not self.git:
+            return unpushed
+        try:
+            remotes = list(self.git.remotes)
+        except Exception:
+            remotes = []
+        if not remotes:
+            github = GitHub(self.git, self.root)
+            if github.missing():
+                return unpushed
+            name = re.sub(r"[^A-Za-z0-9._-]+", "-", self.root.name).strip("-") or "project"
+            if not self.io.confirm_ask(
+                f"No git remote configured. Create private GitHub repo '{name}' and push now?",
+                default="n",
+                explicit_yes_required=True,
+            ):
+                return unpushed
+            try:
+                url = github.create_repo(name)
+                self.decide(f"Made the private GitHub repository {name} ({url})")
+            except DeployError as err:
+                return [redact_secrets(str(err))]
+            remote_name = "origin"
+        else:
+            remote_name = getattr(remotes[0], "name", "origin") or "origin"
+        try:
+            branch = self.git.active_branch.name
+            head_short = self.git.head.commit.hexsha[:7]
+        except Exception:
+            return unpushed
+        if remotes and not self.io.confirm_ask(
+            (
+                f"Commit {head_short} on '{branch}' isn't pushed to '{remote_name}'."
+                " Push it now so Render can deploy it?"
+            ),
+            default="y",
+        ):
+            return unpushed
+        try:
+            self.git.git.push("-u", remote_name, branch)
+            self.io.tool_output(f"Pushed '{branch}' to '{remote_name}'.")
+        except Exception as err:
+            return [f"Unable to push '{branch}' to '{remote_name}': {redact_secrets(str(err))}"]
+        return self.pushed_git_check()
+
+    def clean_git_check(self):
+        """Require a clean git working tree before static Pages or Render deploys."""
+        if not self.git:
+            return []
+        lines = [line.strip() for line in self._dirty_lines()]
         if lines:
             shown = ", ".join(lines[:8])
             more = f" (+{len(lines) - 8} more)" if len(lines) > 8 else ""
@@ -197,16 +332,16 @@ class Ship:
         if missing:
             return self.blocked(missing)
         if provider and provider.name in ("pages", "render"):
-            dirty = self.clean_git_check()
+            dirty = self.auto_commit_clean_tree()
             if dirty:
                 return self.blocked(dirty)
         if provider and provider.name == "render":
-            unpushed = self.pushed_git_check()
-            if unpushed:
-                return self.blocked(unpushed)
             secrets = self.committed_secrets_check()
             if secrets:
                 return self.blocked(secrets)
+            unpushed = self.ensure_pushed_for_render()
+            if unpushed:
+                return self.blocked(unpushed)
         plan = provider.plan(self.root) if provider else None
         if plan and plan.problems:
             return self.blocked(plan.problems)

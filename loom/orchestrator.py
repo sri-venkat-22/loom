@@ -529,6 +529,16 @@ class Orchestrator:
             f"Ship it with /project ship {target} ({label}), and --pr or --release for GitHub;"
             " write it up with /project report."
         )
+        permissions = getattr(self.coder, "permissions", None)
+        bypass = getattr(self.io, "bypass_permissions", False) or (
+            permissions is not None and permissions.mode == "bypass"
+        )
+        if self.io.yes is None and not bypass and target in ("pages", "render"):
+            if self.io.confirm_ask(
+                f"Ship it now to {label} (/project ship {target})?",
+                default="y",
+            ):
+                Ship(self).ship(target)
         return True
 
     def can_run(self):
