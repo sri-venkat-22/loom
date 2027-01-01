@@ -59,6 +59,7 @@ Type these at the loom prompt. Commands can be abbreviated to any unique prefix,
 | `/todos` | Show the agent's to-do list |
 | `/tokens` | Report on the number of tokens used by the current chat context |
 | `/undo` | Undo the last git commit if it was done by loom |
+| `/usage` | Show local free-tier usage estimates for models, Stitch, and deploys: /usage [--json] |
 | `/voice` | Record and transcribe voice input |
 | `/weak-model` | Switch the Weak Model to a new LLM |
 | `/web` | Scrape a webpage, convert to markdown and send in a message |

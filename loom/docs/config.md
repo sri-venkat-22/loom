@@ -72,6 +72,11 @@ Per-user caches (update checks, help index, the repo map's tags in `~/.loom/cach
 live in `~/.loom/`. The repo map cache used to be `.loom.tags.cache.*` in the project; loom
 no longer opens that, since a cloned repo could ship one, and you can delete it.
 
+Per-user credentials live in `~/.loom/credentials.json` (keep owner-only permissions:
+`chmod 600 ~/.loom/credentials.json`). Local free-tier usage estimates are stored in
+`~/.loom/usage.db` (SQLite), and custom limits can be overridden in
+`~/.loom/usage-limits.yml` (same schema as `loom/usage_limits.yml`).
+
 ## Conventions files
 
 To make loom follow your team's coding style, write the rules in a markdown file and add

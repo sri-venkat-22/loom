@@ -22,7 +22,7 @@ stacks:
     hosting_target: Cloudflare Pages (free tier)
     free_limits: Unlimited bandwidth and requests; 500 builds/month; static assets only
     card_needed: false
-    last_checked: "2026-12-27"
+    last_checked: "2027-01-01"
 
   - name: static-html
     template: null
@@ -43,7 +43,7 @@ stacks:
     hosting_target: Cloudflare Pages (free tier)
     free_limits: Unlimited bandwidth and requests; 500 builds/month; static assets only
     card_needed: false
-    last_checked: "2026-12-27"
+    last_checked: "2027-01-01"
 
   - name: fastapi-react
     template: fastapi-react
@@ -64,7 +64,7 @@ stacks:
     hosting_target: Render (free tier) / Fly.io
     free_limits: Render free web service sleeps after 15 min idle; 750 free hours/month; ephemeral filesystem (free Postgres expires after 30 days)
     card_needed: false
-    last_checked: "2026-12-27"
+    last_checked: "2027-01-01"
 
   - name: node-express-react
     template: null
@@ -84,7 +84,7 @@ stacks:
     hosting_target: Render (free tier)
     free_limits: Render free web service sleeps after 15 min idle; 750 free hours/month; ephemeral filesystem
     card_needed: false
-    last_checked: "2026-12-27"
+    last_checked: "2027-01-01"
 
   - name: python-cli
     template: python-cli
@@ -105,7 +105,7 @@ stacks:
     hosting_target: Local / GitHub Releases / PyPI
     free_limits: Unlimited local execution; free GitHub Releases distribution
     card_needed: false
-    last_checked: "2026-12-27"
+    last_checked: "2027-01-01"
 
   - name: node-cli
     template: null
@@ -125,7 +125,7 @@ stacks:
     hosting_target: Local / npm / GitHub Releases
     free_limits: Unlimited local execution; free GitHub Releases distribution
     card_needed: false
-    last_checked: "2026-12-27"
+    last_checked: "2027-01-01"
 
   - name: ml-pipeline
     template: ml-pipeline
@@ -146,4 +146,4 @@ stacks:
     hosting_target: Local / GitHub Actions / Hugging Face Spaces
     free_limits: Unlimited local CPU execution; GitHub Actions free tier for small CI runs
     card_needed: false
-    last_checked: "2026-12-27"
+    last_checked: "2027-01-01"

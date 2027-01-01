@@ -463,6 +463,23 @@ history of every step.
   - `/project design choose [--variants N]` — open the picker (reusing saved variants)
   - `/project design redo [--variants N]` — regenerate fresh variants
   - `/project design select ID` — select a saved variant directly
+- **Usage meter (Phase 6):** Loom records model requests/tokens, Stitch generations, and
+  deploys locally in `~/.loom/usage.db` (SQLite, thread-safe across parallel workers).
+  All counts are **local estimates** — compare them with provider dashboards. Default
+  limits (with a `last_checked` date) live in `loom/usage_limits.yml` and can be
+  overridden in `~/.loom/usage-limits.yml`. Run `/usage` (or `/usage --json`) in chat, or
+  view the **Usage meter** card in the web dashboard's **Project** tab. Loom warns at
+  **80%** and asks confirmation before an action that would pass **100%**.
+- **Free account setup (one-time):**
+  - Store all API keys in `~/.loom/credentials.json` with owner-only permissions
+    (`chmod 600 ~/.loom/credentials.json`). Never commit keys to git.
+  - **Model provider:** e.g. AWS Bedrock (`AWS_BEARER_TOKEN_BEDROCK`, `AWS_REGION_NAME`),
+    OpenRouter (`OPENROUTER_API_KEY`), or Gemini (`GEMINI_API_KEY`).
+  - **Google Stitch (optional, Phase 3):** `STITCH_API_KEY` (falls back to self-contained
+    HTML mockups if omitted).
+  - **Cloudflare Pages (Phase 4):** `CLOUDFLARE_API_TOKEN` (Pages Edit scope),
+    `CLOUDFLARE_ACCOUNT_ID`, and Node.js (Wrangler is invoked with a pinned version).
+  - **GitHub (optional, for `--pr`/`--release`):** install `gh` and run `gh auth login`.
 - `/project` doesn't work in plan mode, because the agents need to write files. Use
   accept-edits mode (`/permissions accept-edits` or Shift-Tab) to approve the agents'
   edits up front.
