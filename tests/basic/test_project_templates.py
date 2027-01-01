@@ -106,7 +106,7 @@ class TestLoading(HomeTestCase):
 
             fastapi = templates["fastapi-react"]
             self.assertIn("npm --prefix web test", fastapi.test_command)
-            self.assertEqual(fastapi.writable_for("launch"), ["fly.toml", "render.yaml"])
+            self.assertEqual(fastapi.writable_for("launch"), ["fly.toml"])
             self.assertEqual(fastapi.checks_for("launch"), ["docker build -t app ."])
 
     def test_later_places_override_earlier_ones(self):

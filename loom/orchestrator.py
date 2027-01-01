@@ -524,21 +524,11 @@ class Orchestrator:
         from loom.ship import Ship
 
         target = Ship(self).suggested_provider()
-        label = {"pages": "Cloudflare Pages", "render": "Render"}.get(target, "Fly.io")
+        label = "Cloudflare Pages" if target == "pages" else "Fly.io"
         self.io.tool_output(
             f"Ship it with /project ship {target} ({label}), and --pr or --release for GitHub;"
             " write it up with /project report."
         )
-        permissions = getattr(self.coder, "permissions", None)
-        bypass = getattr(self.io, "bypass_permissions", False) or (
-            permissions is not None and permissions.mode == "bypass"
-        )
-        if self.io.yes is None and not bypass and target in ("pages", "render"):
-            if self.io.confirm_ask(
-                f"Ship it now to {label} (/project ship {target})?",
-                default="y",
-            ):
-                Ship(self).ship(target)
         return True
 
     def can_run(self):

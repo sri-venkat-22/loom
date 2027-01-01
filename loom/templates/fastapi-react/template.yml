@@ -21,10 +21,10 @@ briefs:
   testing: |
     Run both suites: python -m pytest -q api and npm --prefix web test -- --run. Test each endpoint's success, validation errors (422) and not-found cases with TestClient, and the main components' rendering and user actions with Testing Library. The two suites must both pass for a PASS.
   launch: |
-    The Dockerfile builds the frontend and serves it from the API with uvicorn on $PORT, so one container is the whole app. Check that docker build works if Docker is available. Add a GitHub Actions workflow that runs both test suites, and a render.yaml for Render (free Docker service, healthCheckPath /api/health) or fly.toml for Fly.io unless the documents chose another host. Remember: free Render services sleep after 15 idle minutes and local files (including SQLite) are not permanent.
+    The Dockerfile builds the frontend and serves it from the API with uvicorn on $PORT, so one container is the whole app. Check that docker build works if Docker is available. Add a GitHub Actions workflow that runs both test suites, and a fly.toml for Fly.io (internal_port 8000, a /api/health check) unless the documents chose another host.
 checks:
   building: ["python -m compileall -q api", "npm --prefix web run build"]
   testing: ["python -m pytest -q api", "npm --prefix web test -- --run"]
   launch: ["docker build -t app ."]
 writable:
-  launch: ["fly.toml", "render.yaml"]
+  launch: ["fly.toml"]

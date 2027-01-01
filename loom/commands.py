@@ -1739,7 +1739,7 @@ class Commands:
         return list(PROJECT_SUBCOMMANDS) + [phase.key for phase in PHASES]
 
     def cmd_project(self, args):
-        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], design [choose [--variants N]|redo|select ID], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly|pages|render] [--pr|--release], rollback, reset"  # noqa
+        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], design [choose [--variants N]|redo|select ID], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly|pages] [--pr|--release], rollback, reset"  # noqa
         from loom.deploy import DeployError
         from loom.orchestrator import Orchestrator, TransitionError
 

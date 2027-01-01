@@ -463,20 +463,6 @@ history of every step.
   - `/project design choose [--variants N]` — open the picker (reusing saved variants)
   - `/project design redo [--variants N]` — regenerate fresh variants
   - `/project design select ID` — select a saved variant directly
-- **Backend deployment to Render (Phase 5):** For `fastapi-react` (and Docker apps with
-  `render.yaml`), `/project ship render` deploys through the Render REST API using
-  `RENDER_API_KEY` and `RENDER_SERVICE_ID` (stored in `~/.loom/credentials.json` with
-  `chmod 600`; never echoed or passed to the agent's bash tool). Before triggering a deploy,
-  Loom checks for a clean git tree, that the current commit is pushed to GitHub, that no
-  secret-looking strings or forbidden files are committed, that `render.yaml` and a
-  `Dockerfile` listening on `PORT` exist, and that required `sync: false` env var *names*
-  are configured on Render. After polling until live, Loom runs a cold-start-aware health
-  check (HTTP 200, expected body, plus same-origin JS/CSS assets returning 200 on web
-  pages — applied to both Render and Cloudflare Pages). On failure it prints recent
-  redacted logs when available and suggests `/project rollback`, which redeploys the last
-  healthy release (database changes are never rolled back automatically).
-  Note: Render free web services sleep after 15 idle minutes, local files (including SQLite)
-  are ephemeral, and free Postgres expires after 30 days.
 - `/project` doesn't work in plan mode, because the agents need to write files. Use
   accept-edits mode (`/permissions accept-edits` or Shift-Tab) to approve the agents'
   edits up front.
