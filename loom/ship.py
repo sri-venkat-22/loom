@@ -169,6 +169,18 @@ class Ship:
             if out_problems:
                 return self.blocked(out_problems)
         self.show_plan(provider, plan, github, pr, release)
+        if provider:
+            from loom.usage import guard_usage
+
+            if not guard_usage(
+                self.io,
+                "deploy",
+                provider.name,
+                delta=1,
+                action_label=f"deploy to {provider.title}",
+            ):
+                self.io.tool_output("Cancelled: nothing was shipped.")
+                return False
         word = plan.app if plan else (LAUNCH_BRANCH if pr else "release")
         if not self.confirm(word, "Ship it?"):
             return False
@@ -257,6 +269,12 @@ class Ship:
             )
             return False
         record["url"] = url
+        try:
+            from loom.usage import record_deploy_usage
+
+            record_deploy_usage(provider.name, deploys=1)
+        except Exception:
+            pass
         dep_id = getattr(provider, "last_deployment_id", None)
         if dep_id:
             record["deployment_id"] = dep_id

@@ -417,6 +417,12 @@ def generate_stitch_variants(server, brief, count, root, feedback="", transport=
             screen_id=screen_name,
         )
         saved.append(save_variant(root, variant, source="stitch"))
+        try:
+            from loom.usage import record_stitch_usage
+
+            record_stitch_usage(generations=1)
+        except Exception:
+            pass
     return saved
 
 

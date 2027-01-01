@@ -1,0 +1,46 @@
+# Free-tier usage limits used by Loom's local usage meter (/usage).
+# All counts are LOCAL ESTIMATES — always compare with each provider's dashboard.
+# To override any limit without editing Loom, create ~/.loom/usage-limits.yml
+# with the same structure (only the keys you want to change).
+
+last_checked: "2027-01-01"
+
+# Per-model limits (first matching glob pattern wins; "default" applies if none match).
+# Set a value to null to disable that limit for a model.
+models:
+  "openrouter/*:free":
+    daily_requests: 50
+    monthly_requests: 1000
+    daily_tokens: null
+    monthly_tokens: null
+  "gemini/*":
+    daily_requests: 250
+    monthly_requests: 5000
+    daily_tokens: null
+    monthly_tokens: null
+  "nvidia_nim/*":
+    daily_requests: 200
+    monthly_requests: 4000
+    daily_tokens: null
+    monthly_tokens: null
+  "ollama/*":
+    daily_requests: null
+    monthly_requests: null
+    daily_tokens: null
+    monthly_tokens: null
+  default:
+    daily_requests: null
+    monthly_requests: null
+    daily_tokens: null
+    monthly_tokens: null
+
+# Google Stitch screen generation estimates (per account, monthly).
+stitch:
+  monthly_generations: 150
+
+# Deployment estimates (per provider, monthly).
+deploys:
+  pages:
+    monthly_deploys: 500
+  fly:
+    monthly_deploys: 100

@@ -94,6 +94,51 @@ export interface Alias {
   model: string;
 }
 
+export type UsageStatus = "ok" | "warn" | "limit";
+
+export interface UsageModelRow {
+  target: string;
+  day_requests: number;
+  month_requests: number;
+  day_tokens: number;
+  month_tokens: number;
+  cost: number;
+  limits: {
+    daily_requests?: number | null;
+    monthly_requests?: number | null;
+    daily_tokens?: number | null;
+    monthly_tokens?: number | null;
+  };
+  pct: number | null;
+  status: UsageStatus;
+}
+
+export interface UsageDeployRow {
+  target: string;
+  month_deploys: number;
+  limit: number | null;
+  pct: number | null;
+  status: UsageStatus;
+}
+
+export interface UsageSummary {
+  estimate_label: string;
+  last_checked: string;
+  day_period: string;
+  day_resets: string;
+  month_period: string;
+  month_resets: string;
+  models: UsageModelRow[];
+  stitch: {
+    month_generations: number;
+    limit: number | null;
+    pct: number | null;
+    status: UsageStatus;
+  };
+  deploys: UsageDeployRow[];
+  warnings: string[];
+}
+
 async function fetchOk(path: string, params?: Record<string, string>): Promise<Response> {
   const query = params ? `?${new URLSearchParams(params)}` : "";
   const response = await fetch(`/api/${path}${query}`);
@@ -139,6 +184,7 @@ export const api = {
   file: (path: string) => get<FileText>("file", { path }),
   memory: (q: string) => get<Memory>("memory", { q }),
   models: () => get<{ aliases: Alias[] }>("models"),
+  usage: () => get<UsageSummary>("usage"),
   sessions: () => get<{ saved: boolean; sessions: SavedSession[] }>("sessions"),
   changes: (base: "session" | "branch") => get<Changes>("changes", { base }),
   timeline: () => get<Timeline>("project/timeline"),

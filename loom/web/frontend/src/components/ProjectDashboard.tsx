@@ -6,6 +6,7 @@ import { send } from "../lib/socket";
 import { useSession } from "../store/session";
 import { useUi } from "../store/ui";
 import { Editor, FileChanges, Note } from "./PaneParts";
+import { UsagePanel } from "./UsagePanel";
 
 // The /project dashboard: the project's totals, then a timeline with a card per phase,
 // from which its document, the diff of each run and going back to it are a click away.
@@ -700,8 +701,11 @@ export function ProjectTab() {
   }
   if (!timeline.available) {
     return (
-      <div className="p-3.5">
-        <Note>No project yet. Start one with /project new IDEA.</Note>
+      <div className="scroll-thin h-full overflow-y-auto">
+        <div className="p-3.5 pb-0">
+          <Note>No project yet. Start one with /project new IDEA.</Note>
+        </div>
+        <UsagePanel />
       </div>
     );
   }
@@ -737,6 +741,7 @@ export function ProjectTab() {
           />
         ))}
       </ol>
+      <UsagePanel />
     </div>
   );
 }
