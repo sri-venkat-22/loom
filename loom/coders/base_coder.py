@@ -2536,6 +2536,17 @@ class Coder:
 
         prompt_tokens = self.message_tokens_sent
         completion_tokens = self.message_tokens_received
+        try:
+            from loom.usage import record_model_usage
+
+            record_model_usage(
+                self.main_model.name,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost=self.message_cost,
+            )
+        except Exception:
+            pass
         self.event(
             "message_send",
             main_model=self.main_model,

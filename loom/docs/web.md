@@ -181,6 +181,11 @@ loom reads the dashboard from the project's database, read-only, and pushes it t
 page when it changes. `GET /api/project/timeline` returns the same, and
 `GET /api/project/phase/PHASE/diff?run=N` a run's diff.
 
+Below the phase timeline (and even before a project starts), the **Usage meter** panel
+shows local free-tier estimates for model requests/tokens, Stitch generations, and deploys
+(`GET /api/usage`), along with the `last_checked` date, UTC reset dates, and warnings at
+80% and 100%.
+
 ## Developing the frontend
 
 The frontend is in `loom/web/frontend` (Vite, React, TypeScript, Tailwind and Zustand),

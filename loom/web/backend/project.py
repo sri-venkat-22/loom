@@ -146,6 +146,8 @@ DEPLOYMENT_FIELDS = (
     "app",
     "region",
     "url",
+    "deployment_id",
+    "commit",
     "healthy",
     "smoke",
     "time",

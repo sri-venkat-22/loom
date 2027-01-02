@@ -254,6 +254,13 @@ def make_router(io):
             },
         )
 
+    @router.get("/usage")
+    def usage():
+        """Local free-tier usage estimates for models, Stitch, and deploys."""
+        from loom.usage import summarize_usage
+
+        return summarize_usage()
+
     @router.get("/models")
     def models():
         """Model names /model accepts by alias, for the model picker."""

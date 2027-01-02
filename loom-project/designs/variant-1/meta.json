@@ -1,0 +1,12 @@
+{
+  "id": "variant-1",
+  "title": "TabTwin \u2014 Main (Moody)",
+  "style": "Moody dark popup with deep indigo surfaces and a warm ember-amber accent",
+  "notes": "390px-first stacked layout, 2-column grid \u2265760px; bg #0d0e15, cards #1a1d2f, accent #f6a43c on near-black text; rounded system font stack, soft amber glow gradients, sticky bottom action bar",
+  "source": "html-fallback",
+  "html_path": "loom-project/designs/variant-1/index.html",
+  "notes_path": "loom-project/designs/variant-1/notes.md",
+  "screenshot_path": null,
+  "project_id": null,
+  "screen_id": null
+}

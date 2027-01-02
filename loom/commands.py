@@ -826,6 +826,53 @@ class Commands:
             )
         self.io.tool_output(f"{cost_pad}{fmt(limit)} tokens max context window size")
 
+    def cmd_usage(self, args):
+        "Show local free-tier usage estimates for models, Stitch, and deploys: /usage [--json]"
+        from loom.memory import ProjectDB
+        from loom.orchestrator import ProjectState, TransitionError
+        from loom.phases import PHASES
+        from loom.usage import format_usage_report, summarize_usage
+
+        summary = summarize_usage()
+        if "--json" in args.split():
+            import json
+
+            self.io.tool_output(json.dumps(summary, indent=2))
+            return
+
+        coder = self.coder
+        session_rows = [
+            ("this conversation", f"${coder.total_cost:.4f}"),
+            (
+                "tokens (sent / received)",
+                f"{coder.total_tokens_sent:,} / {coder.total_tokens_received:,}",
+            ),
+        ]
+        session = getattr(coder, "session", None)
+        tasks = [task for task in (getattr(session, "tasks", None) or []) if task.child]
+        if tasks:
+            delegated = sum(task.cost for task in tasks)
+            session_rows.append(
+                (
+                    f"{len(tasks)} sub-agent task{'s' if len(tasks) != 1 else ''}",
+                    f"${delegated:.4f}",
+                )
+            )
+        sections = [(f"This session with {coder.main_model.name}", session_rows)]
+
+        db = ProjectDB(coder.root)
+        if db.exists():
+            try:
+                state = ProjectState.load(coder.root, db)
+                phase_rows = [
+                    (phase.title, f"${state.metrics(phase.key)['cost']:.4f}") for phase in PHASES
+                ]
+                sections.append(("Project phases (all runs)", phase_rows))
+            except TransitionError:
+                pass
+
+        self.io.tool_output(format_usage_report(summary, session_sections=sections))
+
     def cmd_undo(self, args):
         "Undo the last git commit if it was done by loom"
         try:
@@ -1739,7 +1786,7 @@ class Commands:
         return list(PROJECT_SUBCOMMANDS) + [phase.key for phase in PHASES]
 
     def cmd_project(self, args):
-        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], design [choose [--variants N]|redo|select ID], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset"  # noqa
+        "Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], design [choose [--variants N]|redo|select ID], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly|pages] [--pr|--release], rollback, reset"  # noqa
         from loom.deploy import DeployError
         from loom.orchestrator import Orchestrator, TransitionError
 

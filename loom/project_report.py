@@ -228,10 +228,19 @@ class ProjectReport:
         fields = []
         if record.get("url"):
             smoke = "smoke test passed" if record.get("healthy") else "smoke test failed"
+            extra = []
+            if record.get("deployment_id"):
+                extra.append(f"id {record['deployment_id']}")
+            if record.get("commit"):
+                extra.append(f"commit {record['commit'][:7]}")
+            suffix = f", {', '.join(extra)}" if extra else ""
             fields.append(
                 (
                     "Deployed",
-                    f"{record['url']} ({record.get('title')}, {record.get('app')}; {smoke})",
+                    (
+                        f"{record['url']} ({record.get('title')}, {record.get('app')}{suffix};"
+                        f" {smoke})"
+                    ),
                 )
             )
         if record.get("rolled_back_to"):

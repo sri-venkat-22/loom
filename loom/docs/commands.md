@@ -41,7 +41,7 @@ Type these at the loom prompt. Commands can be abbreviated to any unique prefix,
 | `/paste` | Paste image/text from the clipboard into the chat. Optionally provide a name for the image. |
 | `/permissions` | Show what the agent may do without asking, switch mode (ask, accept-edits, plan, bypass) or add an allow rule (allow RULE) |
 | `/plan` | Switch to plan mode, where the agent investigates and presents a plan for you to approve, and send REQUEST if given: /plan [REQUEST], /plan show |
-| `/project` | Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], design [choose [--variants N]|redo|select ID], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly] [--pr|--release], rollback, reset |
+| `/project` | Take an idea through six phase agents (Idea Check, Planning, Design, Building, Testing, Launch): /project new [--template NAME] [--tdd] IDEA, run, status, stack [choose|set NAME [NOTE]], design [choose [--variants N]|redo|select ID], approve, edit, reject FEEDBACK, redo [FEEDBACK], back PHASE [FEEDBACK], decide DECISION, decisions, recall QUERY, memory, report [md|html|docx|pdf] [--out FILE] [--summary], templates, workers [N], ship [fly|pages] [--pr|--release], rollback, reset |
 | `/quit` | Exit the application |
 | `/read-only` | Add files to the chat that are for reference only, or turn added files to read-only |
 | `/reasoning-effort` | Set the reasoning effort level (values: number or low/medium/high depending on model) |
@@ -59,6 +59,7 @@ Type these at the loom prompt. Commands can be abbreviated to any unique prefix,
 | `/todos` | Show the agent's to-do list |
 | `/tokens` | Report on the number of tokens used by the current chat context |
 | `/undo` | Undo the last git commit if it was done by loom |
+| `/usage` | Show local free-tier usage estimates for models, Stitch, and deploys: /usage [--json] |
 | `/voice` | Record and transcribe voice input |
 | `/weak-model` | Switch the Weak Model to a new LLM |
 | `/web` | Scrape a webpage, convert to markdown and send in a message |

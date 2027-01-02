@@ -213,6 +213,7 @@ agent> /project ship
 | Command | What it ships |
 |---------|---------------|
 | `/project ship` or `/project ship fly` | Deploys to Fly.io with `flyctl` |
+| `/project ship pages` | Deploys a static app to Cloudflare Pages with pinned Wrangler (`wrangler@3.114.17`); default for `static-react` / `static-html` stacks |
 | `/project ship --pr` | Pushes the `loom/launch` branch and opens a GitHub pull request with `gh` |
 | `/project ship --release` | Tags the commit (`v` and the version in `pyproject.toml` or `package.json`) and makes a GitHub release, with the deployment document as its notes |
 | `/project ship fly --pr`, `/project ship fly --release` | Deploys, then the GitHub step |
@@ -224,7 +225,10 @@ What loom does, in order:
    never stores, asks for or writes tokens: when something is missing, it says what to
    install, how to log in (`flyctl auth login`, `gh auth login`) and the names of the
    environment variables the tools read instead (`FLY_API_TOKEN`, `GH_TOKEN`), and stops.
-   It also needs `fly.toml` with the app's name.
+   It also needs `fly.toml` with the app's name. For **Cloudflare Pages** (`pages`),
+   set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in `~/.loom/credentials.json`
+   (`chmod 600`) and ensure Node.js is installed; Loom refuses to upload `.env`, key
+   files, `.git`, `.loom*`, or build outputs matching secret-looking patterns.
 2. **Local checks.** The template's Launch checks, `docker build` when there's a
    Dockerfile, and the [test command](#the-test-command). They must pass; their commands
    need your permission as usual.
@@ -459,6 +463,23 @@ history of every step.
   - `/project design choose [--variants N]` — open the picker (reusing saved variants)
   - `/project design redo [--variants N]` — regenerate fresh variants
   - `/project design select ID` — select a saved variant directly
+- **Usage meter (Phase 6):** Loom records model requests/tokens, Stitch generations, and
+  deploys locally in `~/.loom/usage.db` (SQLite, thread-safe across parallel workers).
+  All counts are **local estimates** — compare them with provider dashboards. Default
+  limits (with a `last_checked` date) live in `loom/usage_limits.yml` and can be
+  overridden in `~/.loom/usage-limits.yml`. Run `/usage` (or `/usage --json`) in chat, or
+  view the **Usage meter** card in the web dashboard's **Project** tab. Loom warns at
+  **80%** and asks confirmation before an action that would pass **100%**.
+- **Free account setup (one-time):**
+  - Store all API keys in `~/.loom/credentials.json` with owner-only permissions
+    (`chmod 600 ~/.loom/credentials.json`). Never commit keys to git.
+  - **Model provider:** e.g. AWS Bedrock (`AWS_BEARER_TOKEN_BEDROCK`, `AWS_REGION_NAME`),
+    OpenRouter (`OPENROUTER_API_KEY`), or Gemini (`GEMINI_API_KEY`).
+  - **Google Stitch (optional, Phase 3):** `STITCH_API_KEY` (falls back to self-contained
+    HTML mockups if omitted).
+  - **Cloudflare Pages (Phase 4):** `CLOUDFLARE_API_TOKEN` (Pages Edit scope),
+    `CLOUDFLARE_ACCOUNT_ID`, and Node.js (Wrangler is invoked with a pinned version).
+  - **GitHub (optional, for `--pr`/`--release`):** install `gh` and run `gh auth login`.
 - `/project` doesn't work in plan mode, because the agents need to write files. Use
   accept-edits mode (`/permissions accept-edits` or Shift-Tab) to approve the agents'
   edits up front.
